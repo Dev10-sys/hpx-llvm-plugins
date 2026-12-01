@@ -1,0 +1,15 @@
+# Copyright (c) 2026 Dev10-sys
+#
+# SPDX-License-Identifier: BSL-1.0
+# Distributed under the Boost Software License, Version 1.0. (See accompanying
+# file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+import os
+
+config.llvm_tools_dir = "@LLVM_TOOLS_BINARY_DIR@"
+config.clangxx = "@HPX_LLVM_PLUGINS_CLANGXX@"
+config.task_size_plugin = "$<TARGET_FILE:hpx_task_size>"
+config.binary_dir = "@CMAKE_CURRENT_BINARY_DIR@"
+
+lit_config.load_config(
+    config, os.path.join("@CMAKE_CURRENT_SOURCE_DIR@", "lit.cfg.py"))

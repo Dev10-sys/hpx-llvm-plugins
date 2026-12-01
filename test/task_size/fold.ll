@@ -1,0 +1,99 @@
+; Copyright (c) 2026 Dev10-sys
+;
+; SPDX-License-Identifier: BSL-1.0
+; Distributed under the Boost Software License, Version 1.0. (See accompanying
+; file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+; The pass on its own: which queries it folds to what, which probes it removes.
+
+; RUN: %opt -passes=hpx-task-size -S %s | FileCheck %s
+; Running it again changes nothing:
+; RUN: %opt -passes=hpx-task-size,hpx-task-size -S %s | FileCheck %s
+; The length of a cycle scales the estimates:
+; RUN: %opt -passes=hpx-task-size -hpx-task-size-cycle-ps=1000 -S %s \
+; RUN:   | FileCheck --check-prefix=SLOW %s
+
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-unknown-linux-gnu"
+
+define weak i64 @hpx_task_time_ps_v1(ptr %probe) {
+  ret i64 0
+}
+
+; CHECK-NOT: define {{.*}}@probe_extern(
+
+define linkonce_odr i32 @probe_add(i32 %a, i32 %b) {
+  %s = add i32 %a, %b
+  ret i32 %s
+}
+
+define linkonce_odr void @probe_extern() {
+  call void @external()
+  ret void
+}
+
+declare void @external()
+
+; CHECK: define internal i32 @probe_called(
+define internal i32 @probe_called(i32 %a) {
+  %m = mul i32 %a, 3
+  ret i32 %m
+}
+
+declare i32 @__gxx_personality_v0(...)
+
+; CHECK-LABEL: define i64 @known(
+; CHECK-NEXT: ret i64 333
+; SLOW-LABEL: define i64 @known(
+; SLOW-NEXT: ret i64 1000
+define i64 @known() {
+  %t = call i64 @hpx_task_time_ps_v1(ptr @probe_add)
+  ret i64 %t
+}
+
+; CHECK-LABEL: define i64 @unknown(
+; CHECK-NEXT: ret i64 0
+define i64 @unknown() {
+  %t = call i64 @hpx_task_time_ps_v1(ptr @probe_extern)
+  ret i64 %t
+}
+
+; A probe that is not known at compile time has no estimate.
+; CHECK-LABEL: define i64 @selected(
+; CHECK-NOT: call {{.*}}@hpx_task_time_ps_v1
+; CHECK: ret i64 0
+define i64 @selected(i1 %c) {
+  %p = select i1 %c, ptr @probe_add, ptr @probe_called
+  %t = call i64 @hpx_task_time_ps_v1(ptr %p)
+  ret i64 %t
+}
+
+; A query that may throw becomes a call that doesn't.
+; CHECK-LABEL: define i64 @invoked(
+; CHECK-NOT: invoke
+; CHECK: ret i64 333
+define i64 @invoked() personality ptr @__gxx_personality_v0 {
+  %t = invoke i64 @hpx_task_time_ps_v1(ptr @probe_add)
+          to label %ok unwind label %lp
+ok:
+  ret i64 %t
+lp:
+  %l = landingpad { ptr, i32 } cleanup
+  resume { ptr, i32 } %l
+}
+
+; A probe that is also called is kept.
+; CHECK-LABEL: define i32 @calls_probe(
+; CHECK: call i32 @probe_called(i32 1)
+define i32 @calls_probe() {
+  %t = call i64 @hpx_task_time_ps_v1(ptr @probe_called)
+  %r = call i32 @probe_called(i32 1)
+  ret i32 %r
+}
+
+; The address of the query alone is no query.
+; CHECK-LABEL: define ptr @address(
+; CHECK-NEXT: ret ptr @hpx_task_time_ps_v1
+define ptr @address() {
+  ret ptr @hpx_task_time_ps_v1
+}
