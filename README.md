@@ -105,6 +105,11 @@ numbers and for why the estimates err on the high side.
 - `-mllvm -hpx-task-size-cycle-ps=N`: the length of a cycle in picoseconds
   (default 333, a 3 GHz core).
 
+With LLVM 24 an option can also be given to the plugin by name, which is
+the only way for `opt`:
+`-fpass-plugin-arg=hpx_task_size,-hpx-task-size-cycle-ps=N` (clang),
+`-plugin-arg=hpx_task_size,-hpx-task-size-cycle-ps=N` (opt).
+
 ## Building
 
 Needs LLVM 23 or newer with its CMake files (`llvm-23-dev` on Debian and

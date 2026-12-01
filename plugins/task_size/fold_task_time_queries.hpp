@@ -19,18 +19,13 @@ namespace hpx::llvm_plugins {
     // and removes the probes that are no longer used. Emits an analysis
     // remark (-Rpass-analysis=hpx-task-size) for each estimate and a missed
     // remark (-Rpass-missed=hpx-task-size) with the reason for each function
-    // without one.
+    // without one. The pass is required: the queries must not survive into
+    // the object, even at -O0.
     class fold_task_time_queries
-      : public llvm::PassInfoMixin<fold_task_time_queries>
+      : public llvm::RequiredPassInfoMixin<fold_task_time_queries>
     {
     public:
         llvm::PreservedAnalyses run(
             llvm::Module& m, llvm::ModuleAnalysisManager& mam);
-
-        // the queries must not survive into the object, even at -O0
-        static bool isRequired() noexcept
-        {
-            return true;
-        }
     };
 }    // namespace hpx::llvm_plugins

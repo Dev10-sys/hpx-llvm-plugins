@@ -14,6 +14,7 @@
 #include <llvm/Analysis/ScalarEvolutionExpressions.h>
 #include <llvm/Analysis/TargetLibraryInfo.h>
 #include <llvm/Analysis/TargetTransformInfo.h>
+#include <llvm/Config/llvm-config.h>
 #include <llvm/Demangle/Demangle.h>
 #include <llvm/IR/CFG.h>
 #include <llvm/IR/Function.h>
@@ -53,6 +54,23 @@ namespace hpx::llvm_plugins {
         std::string readable_name(llvm::Function const& f)
         {
             return llvm::demangle(f.getName());
+        }
+
+        // the function of the C library that f is, if the target has it
+        std::optional<llvm::LibFunc> library_function(
+            llvm::TargetLibraryInfo const& tli, llvm::Function const& f)
+        {
+#if LLVM_VERSION_MAJOR >= 24
+            llvm::LibFunc const lib_func = tli.getLibFunc(f);
+            if (lib_func == llvm::NotLibFunc || !tli.has(lib_func))
+#else
+            llvm::LibFunc lib_func;
+            if (!tli.getLibFunc(f, lib_func) || !tli.has(lib_func))
+#endif
+            {
+                return std::nullopt;
+            }
+            return lib_func;
         }
 
         bool is_atomic_with_fence(llvm::Instruction const& inst)
@@ -357,11 +375,10 @@ namespace hpx::llvm_plugins {
 
         if (callee->isDeclaration() || callee->isInterposable())
         {
-            llvm::LibFunc lib_func;
-            if (tli.getLibFunc(*callee, lib_func) && tli.has(lib_func))
+            if (auto const lib_func = library_function(tli, *callee))
             {
                 if (auto const cycles =
-                        math_function_cycles(tli.getName(lib_func)))
+                        math_function_cycles(tli.getName(*lib_func)))
                 {
                     return known(*cycles);
                 }

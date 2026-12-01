@@ -6,13 +6,42 @@
 
 #include "fold_task_time_queries.hpp"
 
+#include <llvm/ADT/ArrayRef.h>
+#include <llvm/ADT/STLExtras.h>
+#include <llvm/ADT/SmallVector.h>
 #include <llvm/Config/llvm-config.h>
 #include <llvm/IR/PassManager.h>
 #include <llvm/Passes/OptimizationLevel.h>
 #include <llvm/Passes/PassBuilder.h>
 #include <llvm/Plugins/PassPlugin.h>
+#include <llvm/Support/CommandLine.h>
+#include <llvm/Support/Error.h>
+#include <llvm/Support/raw_ostream.h>
+
+#include <string>
 
 namespace {
+
+#if LLVM_PLUGIN_API_VERSION >= 3
+    // The plugin's options given as -plugin-arg=hpx_task_size,<option> (opt)
+    // or -fpass-plugin-arg=hpx_task_size,<option> (clang). Since LLVM 24 opt
+    // loads the plugins after it has parsed its command line, so that the
+    // options of a plugin reach it only this way.
+    llvm::Error parse_arguments(llvm::ArrayRef<char const*> args)
+    {
+        llvm::SmallVector<char const*, 4> argv = {"hpx_task_size"};
+        llvm::append_range(argv, args);
+
+        std::string message;
+        llvm::raw_string_ostream os(message);
+        if (!llvm::cl::ParseCommandLineOptions(
+                static_cast<int>(argv.size()), argv.data(), "", &os))
+        {
+            return llvm::createStringError(llvm::StringRef(message).trim());
+        }
+        return llvm::Error::success();
+    }
+#endif
 
     void register_callbacks(llvm::PassBuilder& builder)
     {
@@ -50,6 +79,10 @@ namespace {
 extern "C" LLVM_ATTRIBUTE_VISIBILITY_DEFAULT ::llvm::PassPluginLibraryInfo
 llvmGetPassPluginInfo()
 {
-    return {LLVM_PLUGIN_API_VERSION, "hpx_task_size", LLVM_VERSION_STRING,
-        &register_callbacks};
+    llvm::PassPluginLibraryInfo info = {LLVM_PLUGIN_API_VERSION,
+        "hpx_task_size", LLVM_VERSION_STRING, &register_callbacks};
+#if LLVM_PLUGIN_API_VERSION >= 3
+    info.ParseArguments = &parse_arguments;
+#endif
+    return info;
 }

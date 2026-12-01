@@ -9,9 +9,23 @@
 ; RUN: %opt -passes=hpx-task-size -S %s | FileCheck %s
 ; Running it again changes nothing:
 ; RUN: %opt -passes=hpx-task-size,hpx-task-size -S %s | FileCheck %s
-; The length of a cycle scales the estimates:
-; RUN: %opt -passes=hpx-task-size -hpx-task-size-cycle-ps=1000 -S %s \
+; The length of a cycle scales the estimates. Since LLVM 24 opt passes the
+; options of a plugin with -plugin-arg only, clang with -mllvm as well as
+; with -fpass-plugin-arg:
+; RUN: %opt -passes=hpx-task-size -S %s \
+; RUN:   %if opt-plugin-arg %{ -plugin-arg=hpx_task_size,-hpx-task-size-cycle-ps=1000 %} \
+; RUN:   %else %{ -hpx-task-size-cycle-ps=1000 %} \
 ; RUN:   | FileCheck --check-prefix=SLOW %s
+; RUN: %clangxx --target=x86_64-unknown-linux-gnu -x ir -O0 -S -emit-llvm \
+; RUN:   -mllvm -hpx-task-size-cycle-ps=1000 %s -o - \
+; RUN:   | FileCheck --check-prefix=SLOW %s
+; RUN: %if clang-plugin-arg %{ %clangxx --target=x86_64-unknown-linux-gnu -x ir -O0 \
+; RUN:   -S -emit-llvm -fpass-plugin-arg=hpx_task_size,-hpx-task-size-cycle-ps=1000 \
+; RUN:   %s -o - | FileCheck --check-prefix=SLOW %s %}
+; RUN: %if opt-plugin-arg %{ %not %opt -passes=hpx-task-size -S %s -o /dev/null \
+; RUN:   -plugin-arg=hpx_task_size,-hpx-task-size-no-such-option 2>&1 \
+; RUN:   | FileCheck --check-prefix=BAD-ARG %s %}
+; BAD-ARG: hpx_task_size: Unknown command line argument '-hpx-task-size-no-such-option'
 
 target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-unknown-linux-gnu"
