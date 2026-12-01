@@ -11,12 +11,12 @@ foreach(variant with_plugin without_plugin)
   target_link_libraries(${test} PRIVATE HPX::hpx)
   target_include_directories(${test} PRIVATE ${PROJECT_SOURCE_DIR}/include)
   set_target_properties(
-    ${test} PROPERTIES CXX_STANDARD 20 CXX_VISIBILITY_PRESET default
-                       VISIBILITY_INLINES_HIDDEN OFF
+    ${test}
+    PROPERTIES CXX_STANDARD 20
+               CXX_VISIBILITY_PRESET default
+               VISIBILITY_INLINES_HIDDEN OFF
   )
-  add_test(NAME hpx.inferred_task.${variant} COMMAND ${test}
-                                                     --hpx:threads=2
-  )
+  add_test(NAME hpx.inferred_task.${variant} COMMAND ${test} --hpx:threads=2)
 endforeach()
 
 target_compile_definitions(

@@ -26,6 +26,10 @@ jobs:
           sudo apt-get install -y -q clang-format-20
           find include plugins test bench -name '*.cpp' -o -name '*.hpp' \
             | xargs clang-format-20 --style=file --dry-run --Werror
+      - name: cmake-format, with the configuration of HPX
+        run: |
+          pipx install cmakelang==0.6.13
+          cmake-format --check $(git ls-files '*CMakeLists.txt' '*.cmake')
 
   test:
     runs-on: ubuntu-24.04

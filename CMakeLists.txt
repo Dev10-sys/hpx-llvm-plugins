@@ -27,9 +27,9 @@ if(LLVM_VERSION_MAJOR VERSION_LESS 23)
 endif()
 message(STATUS "LLVM ${LLVM_PACKAGE_VERSION} from ${LLVM_DIR}")
 
-# The plugins are loaded into clang and opt, so they are built the way LLVM
-# was: with its standard and its RTTI setting, and with their symbols hidden
-# but for the entry point, so that they don't clash with the host's.
+# The plugins are loaded into clang and opt, so they are built the way LLVM was:
+# with its standard and its RTTI setting, and with their symbols hidden but for
+# the entry point, so that they don't clash with the host's.
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)

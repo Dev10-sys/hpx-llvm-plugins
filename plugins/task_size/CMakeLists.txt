@@ -19,12 +19,8 @@ set(HPX_TASK_SIZE_PLUGIN
     CACHE INTERNAL "The path of the task size plugin"
 )
 
-target_include_directories(
-  hpx_task_size SYSTEM PRIVATE ${LLVM_INCLUDE_DIRS}
-)
-separate_arguments(
-  hpx_llvm_definitions NATIVE_COMMAND "${LLVM_DEFINITIONS}"
-)
+target_include_directories(hpx_task_size SYSTEM PRIVATE ${LLVM_INCLUDE_DIRS})
+separate_arguments(hpx_llvm_definitions NATIVE_COMMAND "${LLVM_DEFINITIONS}")
 target_compile_definitions(hpx_task_size PRIVATE ${hpx_llvm_definitions})
 
 if(NOT LLVM_ENABLE_RTTI)
