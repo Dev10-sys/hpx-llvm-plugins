@@ -74,13 +74,21 @@ namespace hpx::llvm_plugins {
         char const* size_name(std::int64_t const ps)
         {
             if (ps <= 0)
+            {
                 return "unknown";
+            }
             if (ps < 100'000)
+            {
                 return "nano";
+            }
             if (ps < 10'000'000)
+            {
                 return "small";
+            }
             if (ps < 1'000'000'000)
+            {
                 return "medium";
+            }
             return "large";
         }
 

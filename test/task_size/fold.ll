@@ -111,3 +111,51 @@ define i32 @calls_probe() {
 define ptr @address() {
   ret ptr @hpx_task_time_ps_v1
 }
+
+; A bound wider than 64 bits is read as well: this loop runs at most 16 times.
+; CHECK-LABEL: define i64 @wide_bound(
+; CHECK-NEXT: ret i64 {{[1-9][0-9]*$}}
+define i64 @wide_bound() {
+  %t = call i64 @hpx_task_time_ps_v1(ptr @probe_wide_bound)
+  ret i64 %t
+}
+
+define linkonce_odr void @probe_wide_bound(i128 %n) {
+entry:
+  %m = call i128 @llvm.smin.i128(i128 %n, i128 16)
+  %enter = icmp sgt i128 %m, 0
+  br i1 %enter, label %loop, label %exit
+loop:
+  %i = phi i128 [ 0, %entry ], [ %i.next, %loop ]
+  %i.next = add nsw i128 %i, 1
+  %more = icmp slt i128 %i.next, %m
+  br i1 %more, label %loop, label %exit
+exit:
+  ret void
+}
+
+declare i128 @llvm.smin.i128(i128, i128)
+
+; A loop with two entries is no loop to LoopInfo: it has no trip count.
+; CHECK-LABEL: define i64 @irreducible(
+; CHECK-NEXT: ret i64 0
+define i64 @irreducible() {
+  %t = call i64 @hpx_task_time_ps_v1(ptr @probe_irreducible)
+  ret i64 %t
+}
+
+define linkonce_odr void @probe_irreducible(i1 %c) {
+entry:
+  br i1 %c, label %left, label %right
+left:
+  %l = phi i32 [ 0, %entry ], [ %r.next, %right ]
+  %l.next = add i32 %l, 1
+  br label %right
+right:
+  %r = phi i32 [ 0, %entry ], [ %l.next, %left ]
+  %r.next = add i32 %r, 1
+  %done = icmp eq i32 %r.next, 100
+  br i1 %done, label %exit, label %left
+exit:
+  ret void
+}

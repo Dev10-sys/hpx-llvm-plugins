@@ -154,6 +154,34 @@ int main()
     CHECK(t_copy_n == 0);
     CHECK(t_copy_64 > 0);
 
+    // the target gives a copy or a fill the cost of a call whatever its
+    // length, the estimate is the time to move the bytes
+    auto copy_64k = [](char* to, char const* from) {
+        std::memcpy(to, from, 65536);
+    };
+    auto fill_64k = [](char* to) { std::memset(to, 1, 65536); };
+    std::int64_t const t_copy_64k = task_time_of<char*, char const*>(copy_64k);
+    CHECK_BETWEEN(500.0 * t_copy_64, t_copy_64k, 2000.0 * t_copy_64);
+    CHECK_BETWEEN(small_ps, t_copy_64k, medium_ps - 1);
+    CHECK_BETWEEN(small_ps, task_time_of<char*>(fill_64k), medium_ps - 1);
+
+    // a signed 64 bit index is bounded by a signed minimum, an unsigned one
+    // by an unsigned minimum
+    auto loop_n_at_most_16_signed = [](double* x, std::ptrdiff_t n) {
+        for (std::ptrdiff_t i = 0; i < n && i < 16; ++i)
+            x[i] = 2.0 * x[i] + 1.0;
+    };
+    auto loop_n_at_most_16_unsigned = [](double* x, std::size_t n) {
+        for (std::size_t i = 0; i < n && i < 16; ++i)
+            x[i] = 2.0 * x[i] + 1.0;
+    };
+    std::int64_t const t_at_most_16_signed =
+        task_time_of<double*, std::ptrdiff_t>(loop_n_at_most_16_signed);
+    std::int64_t const t_at_most_16_unsigned =
+        task_time_of<double*, std::size_t>(loop_n_at_most_16_unsigned);
+    CHECK_BETWEEN(1, t_at_most_16_signed, t_100);
+    CHECK_BETWEEN(1, t_at_most_16_unsigned, t_100);
+
     // an atomic read-modify-write costs more than a plain update
     auto increment = [](std::atomic<int>& a) { a.fetch_add(1); };
     CHECK(task_time_of<std::atomic<int>&>(increment) >= 20 * 333);

@@ -6,11 +6,11 @@
 
 #pragma once
 
+#include <llvm/ADT/DenseMap.h>
 #include <llvm/ADT/SmallPtrSet.h>
 #include <llvm/ADT/StringRef.h>
 #include <llvm/IR/PassManager.h>
 
-#include <map>
 #include <optional>
 #include <string>
 
@@ -52,10 +52,11 @@ namespace hpx::llvm_plugins {
     // that can't return (a throw, a failed bounds check) doesn't count.
     //
     // There is no estimate for a function that loops without a trip count
-    // or a bound for it, calls a function whose code isn't in the module
-    // (other than the math functions of the C library), calls through a
-    // pointer, recurses, or contains inline assembly: a guess would be worse
-    // than nothing, as HPX treats an unknown size as no hint at all.
+    // or a bound for it, has a loop with more than one entry, calls a
+    // function whose code isn't in the module (other than the math functions
+    // of the C library), calls through a pointer, recurses, or contains
+    // inline assembly: a guess would be worse than nothing, as HPX treats an
+    // unknown size as no hint at all.
     class task_time_estimator
     {
     public:
@@ -73,9 +74,7 @@ namespace hpx::llvm_plugins {
             llvm::TargetLibraryInfo const& tli);
 
         llvm::FunctionAnalysisManager& fam_;
-
-        // a std::map, as estimate() recurses while it inserts
-        std::map<llvm::Function const*, task_time_estimate> cache_;
+        llvm::DenseMap<llvm::Function const*, task_time_estimate> cache_;
         llvm::SmallPtrSet<llvm::Function const*, 8> in_progress_;
     };
 

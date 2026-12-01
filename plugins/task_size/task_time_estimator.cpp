@@ -6,9 +6,14 @@
 
 #include "task_time_estimator.hpp"
 
+#include <llvm/ADT/APInt.h>
 #include <llvm/ADT/DenseMap.h>
+#include <llvm/ADT/PostOrderIterator.h>
+#include <llvm/ADT/SmallPtrSet.h>
+#include <llvm/ADT/SmallVector.h>
 #include <llvm/Analysis/BlockFrequencyInfo.h>
 #include <llvm/Analysis/BranchProbabilityInfo.h>
+#include <llvm/Analysis/CFG.h>
 #include <llvm/Analysis/LoopInfo.h>
 #include <llvm/Analysis/ScalarEvolution.h>
 #include <llvm/Analysis/ScalarEvolutionExpressions.h>
@@ -17,6 +22,7 @@
 #include <llvm/Config/llvm-config.h>
 #include <llvm/Demangle/Demangle.h>
 #include <llvm/IR/CFG.h>
+#include <llvm/IR/Constants.h>
 #include <llvm/IR/Function.h>
 #include <llvm/IR/InstrTypes.h>
 #include <llvm/IR/Instructions.h>
@@ -26,7 +32,6 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
-#include <limits>
 #include <optional>
 #include <string>
 #include <utility>
@@ -39,6 +44,13 @@ namespace hpx::llvm_plugins {
         // fence takes at least this many cycles without contention, the
         // targets give them about the cost of a plain memory access.
         constexpr double min_atomic_cycles = 20.0;
+
+        // The targets give a copy or a fill of memory the cost of a call,
+        // whatever its length. It takes at least the time to move its bytes:
+        // bench/estimate_accuracy.cpp measures 8 to 23 bytes a cycle within
+        // the L1 cache and 5 to 9 within the L2 cache, and the estimates err
+        // on the high side.
+        constexpr double copied_bytes_per_cycle = 8.0;
 
         task_time_estimate known(double const cycles)
         {
@@ -136,31 +148,36 @@ namespace hpx::llvm_plugins {
                 entering;
         }
 
+        std::optional<double> to_double(llvm::APInt const& value)
+        {
+            if (auto const v = value.trySExtValue())
+            {
+                return static_cast<double>(*v);
+            }
+            return std::nullopt;
+        }
+
         // The smallest value s can have, from the ranges ScalarEvolution
         // knows for its values.
-        double range_lower_bound(
+        std::optional<double> range_lower_bound(
             llvm::ScalarEvolution& scev, llvm::SCEV const* s)
         {
-            return static_cast<double>(
-                scev.getSignedRangeMin(s).getSExtValue());
+            return to_double(scev.getSignedRangeMin(s));
         }
 
         // The largest value s can have if the code bounds it with constants:
-        // a constant, sums and constant multiples of bounded terms, and an
-        // unsigned minimum with a bounded operand (a loop that ends at n or
-        // at 16, whichever comes first). The ranges of the values themselves
-        // are used for lower bounds only: an upper bound that follows from
-        // the type of a value (2^31 for an int) says nothing about the loop.
+        // a constant, sums and constant multiples of bounded terms, a
+        // minimum with a bounded operand (a loop that ends at n or at 16,
+        // whichever comes first), and a signed maximum of bounded operands.
+        // The ranges of the values themselves are used for lower bounds
+        // only: an upper bound that follows from the type of a value (2^31
+        // for an int) says nothing about the loop.
         std::optional<double> constant_upper_bound(
             llvm::ScalarEvolution& scev, llvm::SCEV const* s)
         {
             if (auto const* c = llvm::dyn_cast<llvm::SCEVConstant>(s))
             {
-                if (c->getAPInt().getBitWidth() > 64)
-                {
-                    return std::nullopt;
-                }
-                return static_cast<double>(c->getAPInt().getSExtValue());
+                return to_double(c->getAPInt());
             }
 
             if (auto const* zext = llvm::dyn_cast<llvm::SCEVZeroExtendExpr>(s))
@@ -188,29 +205,43 @@ namespace hpx::llvm_plugins {
             {
                 auto const* factor =
                     llvm::dyn_cast<llvm::SCEVConstant>(mul->getOperand(0));
-                if (factor == nullptr || factor->getAPInt().getBitWidth() > 64)
+                std::optional<double> const k = factor != nullptr ?
+                    to_double(factor->getAPInt()) :
+                    std::nullopt;
+                if (!k)
                 {
                     return std::nullopt;
                 }
-                double const k =
-                    static_cast<double>(factor->getAPInt().getSExtValue());
                 llvm::SCEV const* term = mul->getOperand(1);
-                if (k < 0.0)
-                {
-                    return k * range_lower_bound(scev, term);
-                }
-                auto const b = constant_upper_bound(scev, term);
+                auto const b = *k < 0.0 ? range_lower_bound(scev, term) :
+                                          constant_upper_bound(scev, term);
                 if (!b)
                 {
                     return std::nullopt;
                 }
-                return k * *b;
+                return *k * *b;
             }
 
-            llvm::ArrayRef<llvm::SCEVUse> operands;
-            if (auto const* m = llvm::dyn_cast<llvm::SCEVUMinExpr>(s))
+            if (auto const* m = llvm::dyn_cast<llvm::SCEVSMaxExpr>(s))
             {
-                operands = m->operands();
+                std::optional<double> bound;
+                for (llvm::SCEVUse const op : m->operands())
+                {
+                    auto const b = constant_upper_bound(scev, op.getPointer());
+                    if (!b)
+                    {
+                        return std::nullopt;
+                    }
+                    bound = bound ? (std::max) (*bound, *b) : *b;
+                }
+                return bound;
+            }
+
+            bool const is_signed = llvm::isa<llvm::SCEVSMinExpr>(s);
+            llvm::ArrayRef<llvm::SCEVUse> operands;
+            if (llvm::isa<llvm::SCEVSMinExpr, llvm::SCEVUMinExpr>(s))
+            {
+                operands = llvm::cast<llvm::SCEVMinMaxExpr>(s)->operands();
             }
             else if (auto const* sm =
                          llvm::dyn_cast<llvm::SCEVSequentialUMinExpr>(s))
@@ -219,12 +250,13 @@ namespace hpx::llvm_plugins {
             }
 
             // the minimum is at most each of its operands; a negative
-            // constant is a large unsigned number and bounds nothing
+            // constant is a large unsigned number and bounds no unsigned
+            // minimum
             std::optional<double> bound;
             for (llvm::SCEVUse const op : operands)
             {
                 if (auto const b = constant_upper_bound(scev, op.getPointer());
-                    b && *b >= 0.0)
+                    b && (is_signed || *b >= 0.0))
                 {
                     bound = bound ? (std::min) (*bound, *b) : *b;
                 }
@@ -328,7 +360,7 @@ namespace hpx::llvm_plugins {
         task_time_estimate result = compute(f);
         in_progress_.erase(&f);
 
-        cache_.emplace(&f, result);
+        cache_.try_emplace(&f, result);
         return result;
     }
 
@@ -354,16 +386,28 @@ namespace hpx::llvm_plugins {
             return unknown("calls a function through a pointer", &call);
         }
 
-        if (llvm::isa<llvm::IntrinsicInst>(call))
+        if (auto const* mem = llvm::dyn_cast<llvm::AnyMemIntrinsic>(&call))
         {
-            if (auto const* mem = llvm::dyn_cast<llvm::AnyMemIntrinsic>(&call);
-                mem != nullptr &&
-                !llvm::isa<llvm::ConstantInt>(mem->getLength()))
+            auto const* length =
+                llvm::dyn_cast<llvm::ConstantInt>(mem->getLength());
+            if (length == nullptr)
             {
                 return unknown("copies or sets a number of bytes that is known "
                                "only at run time",
                     &call);
             }
+            task_time_estimate time = instruction_cycles(tti, call);
+            if (time.known())
+            {
+                time.cycles = (std::max) (time.cycles,
+                    static_cast<double>(length->getZExtValue()) /
+                        copied_bytes_per_cycle);
+            }
+            return time;
+        }
+
+        if (llvm::isa<llvm::IntrinsicInst>(call))
+        {
             return instruction_cycles(tti, call);
         }
 
@@ -431,6 +475,14 @@ namespace hpx::llvm_plugins {
         if (entry <= 0.0)
         {
             return known(0.0);
+        }
+
+        // A cycle with more than one entry is no loop to LoopInfo: there is
+        // no trip count for it, only the guess of BlockFrequencyInfo.
+        llvm::ReversePostOrderTraversal<llvm::Function const*> const order(&f);
+        if (llvm::containsIrreducibleCFG<llvm::BasicBlock const*>(order, loops))
+        {
+            return unknown("has a loop with more than one entry", nullptr);
         }
 
         // The blocks from which the function can return. The others end in a

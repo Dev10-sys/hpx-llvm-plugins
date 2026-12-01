@@ -23,7 +23,13 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <vector>
+
+// Outside of the anonymous namespace, so that the copies into them are not
+// dropped as stores to a global that nothing reads.
+alignas(64) char copy_from[65536 + 64];
+alignas(64) char copy_to[65536];
 
 namespace {
 
@@ -34,13 +40,21 @@ namespace {
     char const* size_name(double const ns)
     {
         if (ns <= 0.0)
+        {
             return "unknown";
+        }
         if (ns < 100.0)
+        {
             return "nano";
+        }
         if (ns < 10'000.0)
+        {
             return "small";
+        }
         if (ns < 1'000'000.0)
+        {
             return "medium";
+        }
         return "large";
     }
 
@@ -118,7 +132,9 @@ int main()
     report("horner degree 8", filled(0.1, 0.0001), [](double& x) {
         double r = 1.0;
         for (double c : {0.5, -0.25, 0.125, 3.0, -1.5, 0.75, 2.0, -0.5})
+        {
             r = r * x + c;
+        }
         x = r * 1e-3;
     });
     report("sqrt", filled(1.0, 0.5), [](double& x) { x = std::sqrt(x) + 1.0; });
@@ -130,15 +146,21 @@ int main()
     report("int div/mod", filled(1, 7), [](int& x) { x = x / 7 + x % 13 + 1; });
     report("branch", filled(0.0, 0.0005), [](double& x) {
         if (x > 0.5)
+        {
             x = x * x;
+        }
         else
+        {
             x = x + 0.25;
+        }
     });
     report("predicate", filled(1, 1), [](int& x) { x = (x % 3 == 0) ? 1 : 2; });
     report("inner loop 16", filled(1.0, 1.0), [](double& x) {
         double s = 0.0;
         for (int k = 0; k != 16; ++k)
+        {
             s += x * static_cast<double>(k);
+        }
         x = s * 1e-3;
     });
     report(
@@ -146,7 +168,9 @@ int main()
         [](double& x) {
             double s = 0.0;
             for (int k = 0; k != 256; ++k)
+            {
                 s += x / static_cast<double>(k + 1);
+            }
             x = s * 1e-3;
         },
         repetitions / 16);
@@ -155,16 +179,46 @@ int main()
         [](double& x) {
             double s = 0.0;
             for (int i = 0; i != 64; ++i)
+            {
                 for (int j = 0; j != 64; ++j)
+                {
                     s += x * static_cast<double>(i ^ j);
+                }
+            }
             x = s * 1e-6;
         },
         repetitions / 256);
 
+    // copies from the L1 cache and from the L2 cache: the target gives each
+    // the cost of a call, the plugin the time to move its bytes
+    report(
+        "copy 256 B", filled(0, 1),
+        [](int& x) {
+            std::memcpy(copy_to, copy_from + (x & 63), 256);
+            x += copy_to[x & 63];
+        },
+        repetitions / 4);
+    report(
+        "copy 4 KiB", filled(0, 1),
+        [](int& x) {
+            std::memcpy(copy_to, copy_from + (x & 63), 4096);
+            x += copy_to[x & 63];
+        },
+        repetitions / 64);
+    report(
+        "copy 64 KiB", filled(0, 1),
+        [](int& x) {
+            std::memcpy(copy_to, copy_from + (x & 63), 65536);
+            x += copy_to[x & 63];
+        },
+        repetitions / 1024);
+
     std::vector<std::atomic<int>> counters(elements);
     std::vector<std::atomic<int>*> slots;
     for (auto& c : counters)
+    {
         slots.push_back(&c);
+    }
     report("atomic fetch_add", slots,
         [](std::atomic<int>*& c) { c->fetch_add(1); });
 

@@ -90,7 +90,10 @@ The run time of one call in cycles, times the length of a cycle
 - Each instruction costs what the target says it costs
   (`TargetTransformInfo`, reciprocal throughput). Atomic read-modify-writes,
   fences and sequentially consistent stores cost at least 20 cycles, as the
-  targets give them the cost of a plain memory access.
+  targets give them the cost of a plain memory access. A copy or a fill of
+  memory (`memcpy`, `memmove`, `memset`) costs at least the time to move its
+  bytes at 8 bytes a cycle, as the targets give it the cost of a call
+  whatever its length: a copy of 64 KiB would be a nano task otherwise.
 - A block counts as often as it runs per call. Branches are weighted by
   their probabilities (`BlockFrequencyInfo`). Loops are weighted by their
   trip counts (`ScalarEvolution`): `BlockFrequencyInfo` guesses how often a
@@ -113,11 +116,12 @@ The run time of one call in cycles, times the length of a cycle
   `std::vector::at` and every `throw` would leave a function without an
   estimate, as they call functions that are not in the module.
 
-There is no estimate if a loop has no trip count and no bound, or if the
-function calls code that is not in the module, calls through a pointer,
-recurses, contains inline assembly or copies a number of bytes known only at
-run time. HPX treats an unknown size as no hint at all, which is better than
-a guess.
+There is no estimate if a loop has no trip count and no bound, or more than
+one entry (a `goto` into its middle: `LoopInfo` sees no loop there, so there
+is no trip count, only the guess of `BlockFrequencyInfo`), or if the function
+calls code that is not in the module, calls through a pointer, recurses,
+contains inline assembly or copies a number of bytes known only at run time.
+HPX treats an unknown size as no hint at all, which is better than a guess.
 
 ## How close it is
 
@@ -152,6 +156,21 @@ vectorized. Ryzen 5 7235HS, glibc 2.43, clang 23.1.7, one core
 - The cores of a laptop change their clock with load and temperature: the
   same body measured 0.52 and 1.30 ns in different runs. The numbers above
   are one run; the sizes don't change between runs.
+
+The copies were measured later, built for `-march=x86-64`, in six runs while
+other builds kept the machine busy (load 7 to 15), so their times spread
+more. Each copies a buffer of the size given to another one, from L1 for 256
+bytes and 4 KiB, from L2 for 64 KiB:
+
+| body | estimate | measured | ratio |
+|---|---:|---:|---:|
+| copy of 256 B | 13.0 | 5.2 to 11.2 | 1.16 to 2.51 |
+| copy of 4 KiB | 173 | 60 to 138 | 1.25 to 2.88 |
+| copy of 64 KiB | 2730 | 2070 to 3990 | 0.68 to 1.32 |
+
+With the target's cost alone, 4 cycles whatever the length, the copy of
+64 KiB is estimated at 2 ns. The 4 KiB copy sits at the boundary of nano and
+small (100 ns) and is estimated small.
 
 The task sizes are a hundred times apart, so an estimate within a factor of
 two lands in the right size unless the time is near a boundary. Where the

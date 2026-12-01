@@ -49,14 +49,15 @@ behaves as `f`.
 The run time of one call, in picoseconds: the cost the target gives each
 instruction (reciprocal throughput), weighted by how often it runs. Branches
 are weighted by their probabilities, loops by their trip counts, calls by the
-estimate of the callee, and the math functions of the C library by measured
-costs. Code that can't return (a throw, a failed bounds check) doesn't count.
+estimate of the callee, the math functions of the C library by measured
+costs, and copies and fills of memory by their length. Code that can't
+return (a throw, a failed bounds check) doesn't count.
 
 There is no estimate, and the size stays unknown as without the wrapper, if
 the function
 
 - loops without a trip count that the code bounds (`i < n` has none,
-  `i < n && i < 16` is at most 16),
+  `i < n && i < 16` is at most 16), or has a loop with more than one entry,
 - calls a function whose code is not in the translation unit, or that may be
   replaced when linking (a weak function),
 - calls through a pointer, recurses, contains inline assembly, or copies a
@@ -96,9 +97,10 @@ Ryzen 5 7235HS (13 loop bodies, from `2x+1` to a 64x64 loop nest):
 | `-march=native` | 13 of 13 | median 0.98, from 0.48 to 2.05 |
 | `-march=x86-64` | 12 of 13 | median 1.97, from 0.81 to 6.56 |
 
-The cost model is the target's, so the estimates are best when the code is
-built for the machine it runs on. See [docs/design.md](docs/design.md) for the
-numbers and for why the estimates err on the high side.
+Copies of 256 bytes to 64 KiB come within 0.68 to 2.88 of their measured
+times. The cost model is the target's, so the estimates are best when the
+code is built for the machine it runs on. See [docs/design.md](docs/design.md)
+for the numbers and for why the estimates err on the high side.
 
 ### Options
 
