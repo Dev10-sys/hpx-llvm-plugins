@@ -1,0 +1,86 @@
+# Copyright (c) 2026 Dev10-sys
+#
+# SPDX-License-Identifier: BSL-1.0
+# Distributed under the Boost Software License, Version 1.0. (See accompanying
+# file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  format:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: clang-format 20 (the version HPX checks with)
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q clang-format-20
+          find include plugins test bench -name '*.cpp' -o -name '*.hpp' \
+            | xargs clang-format-20 --style=file --dry-run --Werror
+
+  test:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        llvm: [23, 24]
+    # 24 is LLVM's main branch, whose API may change under the plugin
+    continue-on-error: ${{ matrix.llvm == 24 }}
+    env:
+      CC: clang-${{ matrix.llvm }}
+      CXX: clang++-${{ matrix.llvm }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install LLVM ${{ matrix.llvm }}
+        run: |
+          wget -q https://apt.llvm.org/llvm.sh
+          sudo bash llvm.sh ${{ matrix.llvm }}
+          sudo apt-get install -y -q llvm-${{ matrix.llvm }}-dev \
+            llvm-${{ matrix.llvm }}-tools libhwloc-dev libboost-dev ninja-build
+
+      - name: The HPX commit to test with
+        id: hpx
+        run: |
+          sha=$(git ls-remote https://github.com/TheHPXProject/hpx.git \
+            refs/heads/master | cut -f1)
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+      - name: Cache HPX
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: ~/hpx
+          key: hpx-${{ steps.hpx.outputs.sha }}-clang-${{ matrix.llvm }}
+
+      - name: Build HPX
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          git clone --filter=blob:none https://github.com/TheHPXProject/hpx.git src
+          git -C src checkout ${{ steps.hpx.outputs.sha }}
+          cmake -S src -B hpx-build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX=$HOME/hpx \
+            -DHPX_WITH_DISTRIBUTED_RUNTIME=OFF -DHPX_WITH_NETWORKING=OFF \
+            -DHPX_WITH_EXAMPLES=OFF -DHPX_WITH_TESTS=OFF \
+            -DHPX_WITH_MALLOC=system -DHPX_WITH_FETCH_ASIO=ON
+          cmake --build hpx-build
+          cmake --install hpx-build
+
+      - name: Build
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DLLVM_DIR=/usr/lib/llvm-${{ matrix.llvm }}/lib/cmake/llvm \
+            -DHPX_DIR=$HOME/hpx/lib/cmake/HPX
+          cmake --build build
+
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
