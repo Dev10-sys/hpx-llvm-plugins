@@ -196,10 +196,17 @@ int main()
     auto scatter = [](int& i) { large_histogram[i].fetch_add(1); };
     auto lookup = [](int& i) { i = static_cast<int>(small_table[i & 255]); };
     auto indexed = [](std::size_t i) { large_table[i] *= 2.0; };
+    auto masked = [](int& i) { i = static_cast<int>(large_table[i & 63]); };
+    auto shifted = [](int& i) {
+        i = static_cast<int>(large_table[(i & 0xffff) << 4]);
+    };
     CHECK(task_time_of<int&>(gather) == 0);
     CHECK(task_time_of<int&>(scatter) == 0);
     CHECK_BETWEEN(1, task_time_of<int&>(lookup), small_ps - 1);
     CHECK_BETWEEN(1, task_time_of<std::size_t>(indexed), small_ps - 1);
+    // the offsets of masked span 512 bytes, those of shifted 8 MiB
+    CHECK_BETWEEN(1, task_time_of<int&>(masked), small_ps - 1);
+    CHECK(task_time_of<int&>(shifted) == 0);
 
     // a query inside an estimated function is replaced as well
     auto outer = [](double& x) {

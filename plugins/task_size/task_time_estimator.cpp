@@ -23,6 +23,7 @@
 #include <llvm/Config/llvm-config.h>
 #include <llvm/Demangle/Demangle.h>
 #include <llvm/IR/CFG.h>
+#include <llvm/IR/ConstantRange.h>
 #include <llvm/IR/Constants.h>
 #include <llvm/IR/DataLayout.h>
 #include <llvm/IR/Function.h>
@@ -172,9 +173,9 @@ namespace hpx::llvm_plugins {
 
         // Whether inst reads or writes memory at an address computed from
         // data it loads (a gather or a scatter, v[index[i]]), other than in a
-        // table small enough to stay in the cache. Such an access costs a few
-        // cycles or a few hundred, depending on where the data is, which the
-        // costs of the target don't model.
+        // table or a range of offsets small enough to stay in the cache. Such
+        // an access costs a few cycles or a few hundred, depending on where
+        // the data is, which the costs of the target don't model.
         bool accesses_memory_by_data(llvm::Instruction const& inst,
             llvm::ScalarEvolution& scev, llvm::DataLayout const& dl)
         {
@@ -191,6 +192,13 @@ namespace hpx::llvm_plugins {
                     return u != nullptr && depends_on_data(u->getValue());
                 });
             if (!indexed_by_data)
+            {
+                return false;
+            }
+            // the offsets span few bytes, as in table[x & 63], whatever the
+            // size of the table
+            if (!scev.getSignedRange(offset).isSizeLargerThan(
+                    cached_table_bytes))
             {
                 return false;
             }
