@@ -83,7 +83,8 @@ jobs:
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DLLVM_DIR=/usr/lib/llvm-${{ matrix.llvm }}/lib/cmake/llvm \
-            -DHPX_DIR=$HOME/hpx/lib/cmake/HPX
+            -DHPX_DIR=$HOME/hpx/lib/cmake/HPX \
+            -DHPX_LLVM_PLUGINS_WITH_BENCHMARKS=ON
           cmake --build build
 
       - name: Test
@@ -93,8 +94,8 @@ jobs:
         run: |
           cmake --install build --prefix $HOME/plugins
           cmake -S test/package -B package-build -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release -DHPX_DIR=$HOME/hpx/lib/cmake/HPX \
-            -DHPXLLVMPlugins_DIR=$HOME/plugins/lib/cmake/HPXLLVMPlugins
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$HOME/hpx;$HOME/plugins"
           cmake --build package-build
           package-build/use_package --hpx:threads=2
 

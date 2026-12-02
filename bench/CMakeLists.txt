@@ -17,3 +17,29 @@ add_dependencies(estimate_accuracy hpx_task_size)
 set_source_files_properties(
   estimate_accuracy.cpp PROPERTIES OBJECT_DEPENDS ${HPX_TASK_SIZE_PLUGIN}
 )
+
+# Run it with one thread per core, for instance bench/inferred_task_loops
+# --hpx:threads=8.
+find_package(HPX CONFIG QUIET)
+if(HPX_FOUND)
+  add_executable(inferred_task_loops inferred_task_loops.cpp)
+  target_link_libraries(inferred_task_loops PRIVATE HPX::hpx)
+  target_include_directories(
+    inferred_task_loops PRIVATE ${PROJECT_SOURCE_DIR}/include
+  )
+  set_target_properties(
+    inferred_task_loops
+    PROPERTIES CXX_STANDARD 20
+               CXX_VISIBILITY_PRESET default
+               VISIBILITY_INLINES_HIDDEN OFF
+  )
+  target_compile_options(
+    inferred_task_loops PRIVATE -fpass-plugin=${HPX_TASK_SIZE_PLUGIN}
+  )
+  add_dependencies(inferred_task_loops hpx_task_size)
+  set_source_files_properties(
+    inferred_task_loops.cpp PROPERTIES OBJECT_DEPENDS ${HPX_TASK_SIZE_PLUGIN}
+  )
+else()
+  message(STATUS "HPX not found (set HPX_DIR): skipping inferred_task_loops")
+endif()
