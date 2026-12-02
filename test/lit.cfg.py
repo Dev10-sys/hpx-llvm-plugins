@@ -12,7 +12,7 @@ import lit.formats
 config.name = "hpx-llvm-plugins"
 config.test_format = lit.formats.ShTest(execute_external=False)
 config.suffixes = [".ll", ".cpp"]
-config.excludes = ["Inputs", "hpx"]
+config.excludes = ["Inputs", "hpx", "package"]
 config.test_source_root = os.path.dirname(__file__)
 config.test_exec_root = config.binary_dir
 
@@ -24,6 +24,12 @@ def has_option(tool, option):
     result = subprocess.run([tool, "--help"], capture_output=True, text=True)
     return option in result.stdout
 
+
+# A plugin built with sanitizers needs their runtime preloaded into clang and
+# opt, which are not built with them (see the sanitizers job of the CI)
+for name in ("LD_PRELOAD", "ASAN_OPTIONS", "UBSAN_OPTIONS"):
+    if name in os.environ:
+        config.environment[name] = os.environ[name]
 
 # Passing an option to a plugin by its name, new in LLVM 24
 if has_option(f"{tools}/opt", "-plugin-arg="):

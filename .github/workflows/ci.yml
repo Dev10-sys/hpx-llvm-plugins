@@ -29,7 +29,7 @@ jobs:
       - name: cmake-format, with the configuration of HPX
         run: |
           pipx install cmakelang==0.6.13
-          cmake-format --check $(git ls-files '*CMakeLists.txt' '*.cmake')
+          cmake-format --check $(git ls-files '*CMakeLists.txt' '*.cmake' '*.cmake.in')
 
   test:
     runs-on: ubuntu-24.04
@@ -88,3 +88,45 @@ jobs:
 
       - name: Test
         run: ctest --test-dir build --output-on-failure
+
+      - name: Install, and use the installed package
+        run: |
+          cmake --install build --prefix $HOME/plugins
+          cmake -S test/package -B package-build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DHPX_DIR=$HOME/hpx/lib/cmake/HPX \
+            -DHPXLLVMPlugins_DIR=$HOME/plugins/lib/cmake/HPXLLVMPlugins
+          cmake --build package-build
+          package-build/use_package --hpx:threads=2
+
+  # The plugin built with AddressSanitizer and UndefinedBehaviorSanitizer,
+  # loaded into clang and opt with the sanitizer runtime preloaded.
+  sanitizers:
+    runs-on: ubuntu-24.04
+    env:
+      CC: clang-23
+      CXX: clang++-23
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install LLVM 23
+        run: |
+          wget -q https://apt.llvm.org/llvm.sh
+          sudo bash llvm.sh 23
+          sudo apt-get install -y -q llvm-23-dev llvm-23-tools ninja-build
+
+      - name: Build
+        run: |
+          flags="-fsanitize=address,undefined -fno-sanitize-recover=undefined"
+          flags="$flags -shared-libasan -fno-omit-frame-pointer"
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DLLVM_DIR=/usr/lib/llvm-23/lib/cmake/llvm \
+            -DCMAKE_CXX_FLAGS="$flags" \
+            -DCMAKE_MODULE_LINKER_FLAGS="-fsanitize=address,undefined -shared-libasan"
+          cmake --build build
+
+      - name: Test
+        run: |
+          export LD_PRELOAD=$(clang++-23 -print-file-name=libclang_rt.asan-x86_64.so)
+          export ASAN_OPTIONS=detect_leaks=0
+          export UBSAN_OPTIONS=print_stacktrace=1
+          ctest --test-dir build --output-on-failure

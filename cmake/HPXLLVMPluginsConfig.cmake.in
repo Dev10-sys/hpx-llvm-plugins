@@ -1,0 +1,48 @@
+# Copyright (c) 2026 Dev10-sys
+#
+# SPDX-License-Identifier: BSL-1.0
+# Distributed under the Boost Software License, Version 1.0. (See accompanying
+# file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+@PACKAGE_INIT@
+
+set(HPXLLVMPlugins_LLVM_VERSION "@LLVM_PACKAGE_VERSION@")
+set_and_check(
+  HPXLLVMPlugins_TASK_SIZE_PLUGIN "@PACKAGE_HPX_TASK_SIZE_PLUGIN_INSTALL_PATH@"
+)
+set_and_check(HPXLLVMPlugins_INCLUDE_DIR "@PACKAGE_CMAKE_INSTALL_INCLUDEDIR@")
+
+# HPXLLVMPlugins::task_size adds the include directory of
+# hpx/compiler/inferred_task.hpp and loads the plugin. Only the Clang of the
+# LLVM version the plugin was built with can load it: with any other compiler
+# the target adds the include directory only, and inferred_task(f) behaves as f.
+if(NOT TARGET HPXLLVMPlugins::task_size)
+  add_library(HPXLLVMPlugins::task_size INTERFACE IMPORTED)
+  set_target_properties(
+    HPXLLVMPlugins::task_size PROPERTIES INTERFACE_INCLUDE_DIRECTORIES
+                                         "${HPXLLVMPlugins_INCLUDE_DIR}"
+  )
+  string(REGEX MATCH "^[0-9]+" _hpx_llvm_plugins_major
+               "${HPXLLVMPlugins_LLVM_VERSION}"
+  )
+  if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang"
+     AND CMAKE_CXX_COMPILER_VERSION MATCHES "^${_hpx_llvm_plugins_major}\\."
+  )
+    set_property(
+      TARGET HPXLLVMPlugins::task_size
+      APPEND
+      PROPERTY INTERFACE_COMPILE_OPTIONS
+               "-fpass-plugin=${HPXLLVMPlugins_TASK_SIZE_PLUGIN}"
+    )
+  else()
+    message(
+      WARNING "HPXLLVMPlugins: the task size plugin was built for LLVM "
+              "${HPXLLVMPlugins_LLVM_VERSION} and can only be loaded by Clang "
+              "${_hpx_llvm_plugins_major}, not by ${CMAKE_CXX_COMPILER_ID} "
+              "${CMAKE_CXX_COMPILER_VERSION}. inferred_task(f) behaves as f."
+    )
+  endif()
+  unset(_hpx_llvm_plugins_major)
+endif()
+
+check_required_components(HPXLLVMPlugins)

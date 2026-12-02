@@ -27,6 +27,8 @@ if(LLVM_VERSION_MAJOR VERSION_LESS 23)
 endif()
 message(STATUS "LLVM ${LLVM_PACKAGE_VERSION} from ${LLVM_DIR}")
 
+include(GNUInstallDirs)
+
 # The plugins are loaded into clang and opt, so they are built the way LLVM was:
 # with its standard and its RTTI setting, and with their symbols hidden but for
 # the entry point, so that they don't clash with the host's.
@@ -47,4 +49,25 @@ if(HPX_LLVM_PLUGINS_WITH_BENCHMARKS)
   add_subdirectory(bench)
 endif()
 
-install(DIRECTORY include/ DESTINATION include)
+install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+
+# find_package(HPXLLVMPlugins) provides the target HPXLLVMPlugins::task_size
+include(CMakePackageConfigHelpers)
+set(HPX_LLVM_PLUGINS_CMAKE_DIR ${CMAKE_INSTALL_LIBDIR}/cmake/HPXLLVMPlugins)
+set(HPX_TASK_SIZE_PLUGIN_INSTALL_PATH
+    ${CMAKE_INSTALL_LIBDIR}/hpx_task_size${CMAKE_SHARED_MODULE_SUFFIX}
+)
+configure_package_config_file(
+  cmake/HPXLLVMPluginsConfig.cmake.in
+  ${PROJECT_BINARY_DIR}/HPXLLVMPluginsConfig.cmake
+  INSTALL_DESTINATION ${HPX_LLVM_PLUGINS_CMAKE_DIR}
+  PATH_VARS HPX_TASK_SIZE_PLUGIN_INSTALL_PATH CMAKE_INSTALL_INCLUDEDIR
+)
+write_basic_package_version_file(
+  ${PROJECT_BINARY_DIR}/HPXLLVMPluginsConfigVersion.cmake
+  COMPATIBILITY SameMinorVersion
+)
+install(FILES ${PROJECT_BINARY_DIR}/HPXLLVMPluginsConfig.cmake
+              ${PROJECT_BINARY_DIR}/HPXLLVMPluginsConfigVersion.cmake
+        DESTINATION ${HPX_LLVM_PLUGINS_CMAKE_DIR}
+)

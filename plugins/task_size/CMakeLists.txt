@@ -33,4 +33,4 @@ if(APPLE)
   target_link_options(hpx_task_size PRIVATE -undefined dynamic_lookup)
 endif()
 
-install(TARGETS hpx_task_size LIBRARY DESTINATION lib)
+install(TARGETS hpx_task_size LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR})
