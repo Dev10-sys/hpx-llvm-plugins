@@ -8,10 +8,12 @@
 // point at the function the user wrote, not at the query in the header.
 
 // RUN: %clangxx --target=x86_64-unknown-linux-gnu -std=c++20 -O2 -g \
-// RUN:   -I %inputs -c %s -o /dev/null \
-// RUN:   -Rpass-analysis=hpx-task-size -Rpass-missed=hpx-task-size 2>&1 \
-// RUN:   | FileCheck %s
-// CHECK-NOT: task_time_query.hpp:{{[0-9]+}}:{{[0-9]+}}: remark
+// RUN:   -I %inputs -c %s -o %t.o \
+// RUN:   -Rpass-analysis=hpx-task-size -Rpass-missed=hpx-task-size \
+// RUN:   > %t.remarks 2>&1
+// RUN: FileCheck %s < %t.remarks
+// RUN: FileCheck --check-prefix=HEADER %s < %t.remarks
+// HEADER-NOT: task_time_query.hpp:{{[0-9]+}}:{{[0-9]+}}: remark
 
 // A function queried more than once gets one remark:
 // RUN: %clangxx --target=x86_64-unknown-linux-gnu -std=c++20 -O2 -g \
@@ -29,7 +31,20 @@ __attribute__((noinline)) int fib(int n)
     return n < 2 ? n : fib(n - 1) + fib(n - 2);
 }
 
-std::int64_t estimates[7];
+inline int escape_time(double c)
+{
+    double z = 0.0;
+    for (int i = 0; i < 80; ++i)
+    {
+        z = z * z + c;
+        if (z > 2.0)
+            return i;
+    }
+    return 0;
+}
+
+std::int64_t estimates[10];
+double* values;
 
 void query()
 {
@@ -65,4 +80,25 @@ void query()
                 x[j] += static_cast<double>(i);
     };
     estimates[5] = task_time_of<double*>(nested_loops);
+
+    // CHECK-DAG: remarks.cpp:[[@LINE+2]]:{{.*}} it accesses memory at addresses computed from
+    // CHECK-DAG: data it loads, whose cost depends on the cache ({{.*}}remarks.cpp:[[@LINE+1]]:{{[0-9]+}})
+    auto gather = [](int& i) { i = static_cast<int>(values[i]); };
+    estimates[7] = task_time_of<int&>(gather);
+
+    // a function that isn't inlined into the probe is found as well
+    // CHECK-DAG: remarks.cpp:[[@LINE+1]]:{{.*}} which loops without a known trip count
+    auto not_inlined = [](double* x, int n) __attribute__((noinline)) {
+        for (int i = 0; i < n; ++i)
+            x[i] += 1.0;
+    };
+    estimates[8] = task_time_of<double*, int>(not_inlined);
+
+    // the loop without a trip count is named, not the code inlined into it
+    // CHECK-DAG: trip count ({{.*}}remarks.cpp:[[@LINE+2]]:{{[0-9]+}})
+    auto rows = [](int* out, int n) {
+        for (int j = 0; j < n; ++j)
+            out[j] = escape_time(0.01 * j);
+    };
+    estimates[9] = task_time_of<int*, int>(rows);
 }

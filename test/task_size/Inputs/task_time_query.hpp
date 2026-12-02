@@ -35,7 +35,7 @@ template <typename... Args, typename F>
 std::int64_t task_time_of(F& f)
 {
     return hpx_task_time_ps_v1(reinterpret_cast<void (*)()>(
-        &hpx::compiler::detail::task_time_probe<F&, Args&&...>));
+        &hpx::compiler::detail::task_time_probe<F&, Args...>));
 }
 
 inline int failures = 0;

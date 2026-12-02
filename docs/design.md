@@ -28,7 +28,7 @@ specializes the traits. When HPX queries the task size for a call with
 arguments of the types `Args...`, the specialization calls
 
 ```cpp
-hpx_task_time_ps_v1(&task_time_probe<F&, Args&&...>)
+hpx_task_time_ps_v1(&task_time_probe<F&, Args...>)
 ```
 
 and converts the result to a task size. `task_time_probe<F, Args...>` calls

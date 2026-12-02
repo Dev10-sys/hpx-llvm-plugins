@@ -9,6 +9,7 @@
 #include <llvm/ADT/DenseMap.h>
 #include <llvm/ADT/SmallPtrSet.h>
 #include <llvm/ADT/StringRef.h>
+#include <llvm/IR/DebugLoc.h>
 #include <llvm/IR/PassManager.h>
 
 #include <optional>
@@ -17,7 +18,6 @@
 namespace llvm {
     class CallBase;
     class Function;
-    class Instruction;
     class TargetLibraryInfo;
     class TargetTransformInfo;
 }    // namespace llvm
@@ -34,8 +34,8 @@ namespace hpx::llvm_plugins {
         // ...", empty if the estimate is known
         std::string unknown_reason;
 
-        // the instruction the reason is about, if there is one
-        llvm::Instruction const* culprit = nullptr;
+        // where in the code the reason is, if that is known
+        llvm::DebugLoc location;
 
         [[nodiscard]] bool known() const noexcept
         {

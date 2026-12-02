@@ -44,6 +44,10 @@ __attribute__((noinline)) int fib(int n)
     return n < 2 ? n : fib(n - 1) + fib(n - 2);
 }
 
+std::vector<double> large_table(std::size_t(1) << 20);
+double small_table[256];
+std::atomic<int> large_histogram[std::size_t(1) << 20];
+
 int main()
 {
     // straight-line arithmetic on an element is a nano task
@@ -185,6 +189,17 @@ int main()
     // an atomic read-modify-write costs more than a plain update
     auto increment = [](std::atomic<int>& a) { a.fetch_add(1); };
     CHECK(task_time_of<std::atomic<int>&>(increment) >= 20 * 333);
+
+    // an access at an address computed from loaded data costs what the
+    // cache makes of it: no estimate, unless the table fits the cache
+    auto gather = [](int& i) { i = static_cast<int>(large_table[i]); };
+    auto scatter = [](int& i) { large_histogram[i].fetch_add(1); };
+    auto lookup = [](int& i) { i = static_cast<int>(small_table[i & 255]); };
+    auto indexed = [](std::size_t i) { large_table[i] *= 2.0; };
+    CHECK(task_time_of<int&>(gather) == 0);
+    CHECK(task_time_of<int&>(scatter) == 0);
+    CHECK_BETWEEN(1, task_time_of<int&>(lookup), small_ps - 1);
+    CHECK_BETWEEN(1, task_time_of<std::size_t>(indexed), small_ps - 1);
 
     // a query inside an estimated function is replaced as well
     auto outer = [](double& x) {

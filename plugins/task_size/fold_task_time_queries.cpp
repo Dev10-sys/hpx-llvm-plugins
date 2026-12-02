@@ -8,6 +8,7 @@
 #include "task_time_estimator.hpp"
 
 #include <llvm/ADT/SetVector.h>
+#include <llvm/ADT/SmallPtrSet.h>
 #include <llvm/ADT/SmallVector.h>
 #include <llvm/Analysis/OptimizationRemarkEmitter.h>
 #include <llvm/Demangle/Demangle.h>
@@ -15,6 +16,7 @@
 #include <llvm/IR/DebugInfoMetadata.h>
 #include <llvm/IR/DiagnosticInfo.h>
 #include <llvm/IR/Function.h>
+#include <llvm/IR/InstIterator.h>
 #include <llvm/IR/InstrTypes.h>
 #include <llvm/IR/Instructions.h>
 #include <llvm/IR/Module.h>
@@ -22,6 +24,7 @@
 #include <llvm/Transforms/Utils/Local.h>
 
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <string>
@@ -129,28 +132,27 @@ namespace hpx::llvm_plugins {
         // The function the user wrote that the probe calls, for the location
         // of the remark: the query is in a header, and the user wants to see
         // their own function. The probe calls it through wrappers of HPX and
-        // of the standard library, which are skipped. Without debug info, or
-        // where the function wasn't inlined into the probe, there is none.
+        // of the standard library, which are skipped, inlined into the probe
+        // or not. Without debug info there is none.
         llvm::DISubprogram const* user_function(llvm::Function const& probe)
         {
-            for (llvm::BasicBlock const& block : probe)
+            llvm::SmallVector<llvm::Function const*, 8> pending = {&probe};
+            llvm::SmallPtrSet<llvm::Function const*, 8> seen = {&probe};
+            for (std::size_t next = 0; next != pending.size(); ++next)
             {
-                for (llvm::Instruction const& inst : block)
+                for (llvm::Instruction const& inst :
+                    llvm::instructions(*pending[next]))
                 {
-                    // the frames from the innermost function to the probe
+                    // the frames from the innermost function outwards
                     llvm::SmallVector<llvm::DILocation const*, 8> frames;
                     for (llvm::DILocation const* l = inst.getDebugLoc().get();
                         l != nullptr; l = l->getInlinedAt())
                     {
                         frames.push_back(l);
                     }
-                    if (frames.size() < 2)
-                    {
-                        continue;
-                    }
-                    // from the function the probe calls inwards
-                    for (auto it = frames.rbegin() + 1; it != frames.rend();
-                        ++it)
+                    // from the function inlined into this one inwards
+                    for (auto it = frames.rbegin() + (frames.empty() ? 0 : 1);
+                        it != frames.rend(); ++it)
                     {
                         llvm::DISubprogram const* sp =
                             (*it)->getScope()->getSubprogram();
@@ -158,6 +160,24 @@ namespace hpx::llvm_plugins {
                         {
                             return sp;
                         }
+                    }
+
+                    auto const* call = llvm::dyn_cast<llvm::CallBase>(&inst);
+                    llvm::Function const* const callee =
+                        call != nullptr ? call->getCalledFunction() : nullptr;
+                    llvm::DISubprogram const* const sp =
+                        callee != nullptr ? callee->getSubprogram() : nullptr;
+                    if (sp == nullptr)
+                    {
+                        continue;
+                    }
+                    if (!is_library_scope(sp))
+                    {
+                        return sp;
+                    }
+                    if (pending.size() < 16 && seen.insert(callee).second)
+                    {
+                        pending.push_back(callee);
                     }
                 }
             }
@@ -195,13 +215,12 @@ namespace hpx::llvm_plugins {
                            << llvm::ore::NV("Function", what) << ": it "
                            << llvm::ore::NV(
                                   "Reason", query.time.unknown_reason);
-                    if (query.time.culprit != nullptr &&
-                        query.time.culprit->getDebugLoc())
+                    if (query.time.location)
                     {
-                        remark << " ("
-                               << llvm::ore::NV("ReasonLoc",
-                                      query.time.culprit->getDebugLoc())
-                               << ")";
+                        remark
+                            << " ("
+                            << llvm::ore::NV("ReasonLoc", query.time.location)
+                            << ")";
                     }
                     return remark;
                 });

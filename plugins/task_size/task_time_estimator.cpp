@@ -19,14 +19,18 @@
 #include <llvm/Analysis/ScalarEvolutionExpressions.h>
 #include <llvm/Analysis/TargetLibraryInfo.h>
 #include <llvm/Analysis/TargetTransformInfo.h>
+#include <llvm/Analysis/ValueTracking.h>
 #include <llvm/Config/llvm-config.h>
 #include <llvm/Demangle/Demangle.h>
 #include <llvm/IR/CFG.h>
 #include <llvm/IR/Constants.h>
+#include <llvm/IR/DataLayout.h>
 #include <llvm/IR/Function.h>
+#include <llvm/IR/GlobalVariable.h>
 #include <llvm/IR/InstrTypes.h>
 #include <llvm/IR/Instructions.h>
 #include <llvm/IR/IntrinsicInst.h>
+#include <llvm/IR/Module.h>
 #include <llvm/Support/Casting.h>
 
 #include <algorithm>
@@ -52,15 +56,18 @@ namespace hpx::llvm_plugins {
         // on the high side.
         constexpr double copied_bytes_per_cycle = 8.0;
 
+        // A table of at most this many bytes is assumed to stay in the level
+        // 1 data cache, which has 32 KiB or more on current cores.
+        constexpr std::uint64_t cached_table_bytes = 32 * 1024;
+
         task_time_estimate known(double const cycles)
         {
-            return {cycles, std::string(), nullptr};
+            return {cycles, std::string(), llvm::DebugLoc()};
         }
 
-        task_time_estimate unknown(
-            std::string reason, llvm::Instruction const* culprit)
+        task_time_estimate unknown(std::string reason, llvm::DebugLoc location)
         {
-            return {0.0, std::move(reason), culprit};
+            return {0.0, std::move(reason), std::move(location)};
         }
 
         std::string readable_name(llvm::Function const& f)
@@ -98,6 +105,100 @@ namespace hpx::llvm_plugins {
                 llvm::AtomicOrdering::SequentiallyConsistent;
         }
 
+        // Whether v is computed from a value that is loaded from memory or
+        // returned by a call.
+        bool depends_on_data(llvm::Value const* v)
+        {
+            llvm::SmallPtrSet<llvm::Value const*, 16> seen;
+            llvm::SmallVector<llvm::Value const*, 16> pending = {v};
+            while (!pending.empty())
+            {
+                llvm::Value const* const value = pending.pop_back_val();
+                if (!seen.insert(value).second)
+                {
+                    continue;
+                }
+                if (llvm::isa<llvm::LoadInst, llvm::AtomicRMWInst,
+                        llvm::AtomicCmpXchgInst>(value) ||
+                    (llvm::isa<llvm::CallBase>(value) &&
+                        !llvm::isa<llvm::IntrinsicInst>(value)))
+                {
+                    return true;
+                }
+                if (auto const* inst = llvm::dyn_cast<llvm::Instruction>(value))
+                {
+                    for (llvm::Value const* op : inst->operands())
+                    {
+                        pending.push_back(op);
+                    }
+                }
+            }
+            return false;
+        }
+
+        llvm::Value const* accessed_address(llvm::Instruction const& inst)
+        {
+            if (auto const* rmw = llvm::dyn_cast<llvm::AtomicRMWInst>(&inst))
+            {
+                return rmw->getPointerOperand();
+            }
+            if (auto const* cas =
+                    llvm::dyn_cast<llvm::AtomicCmpXchgInst>(&inst))
+            {
+                return cas->getPointerOperand();
+            }
+            return llvm::getLoadStorePointerOperand(&inst);
+        }
+
+        std::optional<std::uint64_t> object_size(
+            llvm::Value const* object, llvm::DataLayout const& dl)
+        {
+            if (auto const* global =
+                    llvm::dyn_cast<llvm::GlobalVariable>(object))
+            {
+                return dl.getTypeAllocSize(global->getValueType())
+                    .getFixedValue();
+            }
+            if (auto const* alloca = llvm::dyn_cast<llvm::AllocaInst>(object))
+            {
+                if (auto const size = alloca->getAllocationSize(dl);
+                    size && !size->isScalable())
+                {
+                    return size->getFixedValue();
+                }
+            }
+            return std::nullopt;
+        }
+
+        // Whether inst reads or writes memory at an address computed from
+        // data it loads (a gather or a scatter, v[index[i]]), other than in a
+        // table small enough to stay in the cache. Such an access costs a few
+        // cycles or a few hundred, depending on where the data is, which the
+        // costs of the target don't model.
+        bool accesses_memory_by_data(llvm::Instruction const& inst,
+            llvm::ScalarEvolution& scev, llvm::DataLayout const& dl)
+        {
+            llvm::Value const* const pointer = accessed_address(inst);
+            if (pointer == nullptr)
+            {
+                return false;
+            }
+            llvm::SCEV const* const offset = scev.removePointerBase(
+                scev.getSCEV(const_cast<llvm::Value*>(pointer)));
+            bool const indexed_by_data =
+                llvm::SCEVExprContains(offset, [](llvm::SCEV const* s) {
+                    auto const* u = llvm::dyn_cast<llvm::SCEVUnknown>(s);
+                    return u != nullptr && depends_on_data(u->getValue());
+                });
+            if (!indexed_by_data)
+            {
+                return false;
+            }
+            std::optional<std::uint64_t> const size =
+                object_size(llvm::getUnderlyingObject(pointer), dl);
+            return !size || *size > cached_table_bytes;
+        }
+
         task_time_estimate instruction_cycles(
             llvm::TargetTransformInfo const& tti, llvm::Instruction const& inst)
         {
@@ -108,7 +209,7 @@ namespace hpx::llvm_plugins {
                 return unknown(std::string("contains an instruction the "
                                            "target has no cost for (") +
                         inst.getOpcodeName() + ")",
-                    &inst);
+                    inst.getDebugLoc());
             }
 
             double cycles = static_cast<double>(cost.getValue());
@@ -370,7 +471,7 @@ namespace hpx::llvm_plugins {
     {
         if (call.isInlineAsm())
         {
-            return unknown("contains inline assembly", &call);
+            return unknown("contains inline assembly", call.getDebugLoc());
         }
 
         // a call that doesn't return (a throw, std::terminate) ends the task,
@@ -383,7 +484,8 @@ namespace hpx::llvm_plugins {
         llvm::Function* const callee = call.getCalledFunction();
         if (callee == nullptr)
         {
-            return unknown("calls a function through a pointer", &call);
+            return unknown(
+                "calls a function through a pointer", call.getDebugLoc());
         }
 
         if (auto const* mem = llvm::dyn_cast<llvm::AnyMemIntrinsic>(&call))
@@ -394,7 +496,7 @@ namespace hpx::llvm_plugins {
             {
                 return unknown("copies or sets a number of bytes that is known "
                                "only at run time",
-                    &call);
+                    call.getDebugLoc());
             }
             task_time_estimate time = instruction_cycles(tti, call);
             if (time.known())
@@ -431,13 +533,13 @@ namespace hpx::llvm_plugins {
                     (callee->isDeclaration() ?
                             ", whose code is not visible here" :
                             ", whose code may be replaced when linking"),
-                &call);
+                call.getDebugLoc());
         }
 
         if (in_progress_.contains(callee))
         {
-            return unknown(
-                "is recursive, through " + readable_name(*callee), &call);
+            return unknown("is recursive, through " + readable_name(*callee),
+                call.getDebugLoc());
         }
 
         task_time_estimate const callee_time = estimate(*callee);
@@ -445,7 +547,8 @@ namespace hpx::llvm_plugins {
         {
             return unknown("calls " + readable_name(*callee) + ", which " +
                     callee_time.unknown_reason,
-                callee_time.culprit != nullptr ? callee_time.culprit : &call);
+                callee_time.location ? callee_time.location :
+                                       call.getDebugLoc());
         }
 
         task_time_estimate const overhead = instruction_cycles(tti, call);
@@ -460,7 +563,7 @@ namespace hpx::llvm_plugins {
     {
         if (f.isDeclaration())
         {
-            return unknown("has no definition", nullptr);
+            return unknown("has no definition", llvm::DebugLoc());
         }
 
         auto const& tti = fam_.getResult<llvm::TargetIRAnalysis>(f);
@@ -469,6 +572,7 @@ namespace hpx::llvm_plugins {
         auto& scev = fam_.getResult<llvm::ScalarEvolutionAnalysis>(f);
         auto const& bfi = fam_.getResult<llvm::BlockFrequencyAnalysis>(f);
         auto const& bpi = fam_.getResult<llvm::BranchProbabilityAnalysis>(f);
+        llvm::DataLayout const& dl = f.getParent()->getDataLayout();
 
         double const entry =
             static_cast<double>(bfi.getEntryFreq().getFrequency());
@@ -482,7 +586,8 @@ namespace hpx::llvm_plugins {
         llvm::ReversePostOrderTraversal<llvm::Function const*> const order(&f);
         if (llvm::containsIrreducibleCFG<llvm::BasicBlock const*>(order, loops))
         {
-            return unknown("has a loop with more than one entry", nullptr);
+            return unknown(
+                "has a loop with more than one entry", llvm::DebugLoc());
         }
 
         // The blocks from which the function can return. The others end in a
@@ -533,8 +638,8 @@ namespace hpx::llvm_plugins {
                 trip_count_bound(scev, *l);
             if (!trip_count)
             {
-                return unknown("loops without a known trip count",
-                    l->getHeader()->getTerminator());
+                return unknown(
+                    "loops without a known trip count", l->getStartLoc());
             }
             loop_scale[l] = static_cast<double>(*trip_count) / guessed;
         }
@@ -564,6 +669,14 @@ namespace hpx::llvm_plugins {
 
             for (llvm::Instruction const& inst : block)
             {
+                if (accesses_memory_by_data(inst, scev, dl))
+                {
+                    return unknown("accesses memory at addresses computed from "
+                                   "data it loads, whose cost depends on the "
+                                   "cache",
+                        inst.getDebugLoc());
+                }
+
                 auto const* call = llvm::dyn_cast<llvm::CallBase>(&inst);
                 task_time_estimate const time = call != nullptr ?
                     call_cycles(*call, tti, tli) :

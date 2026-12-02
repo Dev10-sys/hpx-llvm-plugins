@@ -119,12 +119,12 @@ namespace hpx::compiler::detail {
         else if constexpr (std::is_invocable_v<F&, Args...>)
         {
             return hpx_task_time_ps_v1(
-                reinterpret_cast<void (*)()>(&task_time_probe<F&, Args&&...>));
+                reinterpret_cast<void (*)()>(&task_time_probe<F&, Args...>));
         }
         else if constexpr (std::is_invocable_v<F const&, Args...>)
         {
             return hpx_task_time_ps_v1(reinterpret_cast<void (*)()>(
-                &task_time_probe<F const&, Args&&...>));
+                &task_time_probe<F const&, Args...>));
         }
         else
         {
