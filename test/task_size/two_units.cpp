@@ -17,7 +17,7 @@
 // RUN:   -c %s -o %t.main.o
 // RUN: %plain_clangxx --target=%target -std=c++20 -O2 \
 // RUN:   -I %inputs -c %inputs/second_unit.cpp -o %t.second.o
-// RUN: %plain_clangxx %t.main.o %t.second.o -o %t.mixed
+// RUN: %plain_clangxx --target=%target %t.main.o %t.second.o -o %t.mixed
 // RUN: %t.mixed | FileCheck --check-prefix=MIXED %s
 // MIXED: no estimate in the unit built without the plugin
 
