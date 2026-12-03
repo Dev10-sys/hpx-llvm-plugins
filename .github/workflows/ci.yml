@@ -8,7 +8,6 @@ name: CI
 
 on:
   push:
-    branches: [main]
   pull_request:
 
 concurrency:
@@ -32,11 +31,16 @@ jobs:
           cmake-format --check $(git ls-files '*CMakeLists.txt' '*.cmake' '*.cmake.in')
 
   test:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         llvm: [23, 24]
+        os: [ubuntu-24.04]
+        include:
+          # on ARM the tests build for the host, with the costs of AArch64
+          - llvm: 23
+            os: ubuntu-24.04-arm
     # 24 is LLVM's main branch, whose API may change under the plugin
     continue-on-error: ${{ matrix.llvm == 24 }}
     env:
@@ -49,8 +53,10 @@ jobs:
         run: |
           wget -q https://apt.llvm.org/llvm.sh
           sudo bash llvm.sh ${{ matrix.llvm }}
+          # HPX's coroutines use Boost.Context on ARM
           sudo apt-get install -y -q llvm-${{ matrix.llvm }}-dev \
-            llvm-${{ matrix.llvm }}-tools libhwloc-dev libboost-dev ninja-build
+            llvm-${{ matrix.llvm }}-tools libhwloc-dev libboost-dev \
+            libboost-context-dev ninja-build
 
       - name: The HPX commit to test with
         id: hpx
@@ -64,7 +70,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/hpx
-          key: hpx-${{ steps.hpx.outputs.sha }}-clang-${{ matrix.llvm }}
+          key: hpx-${{ steps.hpx.outputs.sha }}-clang-${{ matrix.llvm }}-${{ matrix.os }}
 
       - name: Build HPX
         if: steps.cache.outputs.cache-hit != 'true'
@@ -131,3 +137,106 @@ jobs:
           export ASAN_OPTIONS=detect_leaks=0
           export UBSAN_OPTIONS=print_stacktrace=1
           ctest --test-dir build --output-on-failure
+
+  # macOS, on Apple silicon and on Intel, with Homebrew's LLVM, whose clang and
+  # opt link LLVM as a shared library and so can load the plugin. On Apple
+  # silicon the lit tests run the x86-64 code they build with Rosetta.
+  macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install LLVM, HPX's dependencies and lit
+        run: |
+          brew install llvm ninja hwloc boost
+          llvm=$(brew --prefix llvm)
+          echo "LLVM_PREFIX=$llvm" >> "$GITHUB_ENV"
+          echo "CC=$llvm/bin/clang" >> "$GITHUB_ENV"
+          echo "CXX=$llvm/bin/clang++" >> "$GITHUB_ENV"
+          python3 -m venv "$HOME/lit"
+          "$HOME/lit/bin/pip" install -q lit
+
+      - name: The HPX commit and the LLVM version to test with
+        id: hpx
+        run: |
+          sha=$(git ls-remote https://github.com/TheHPXProject/hpx.git \
+            refs/heads/master | cut -f1)
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "llvm=$("$LLVM_PREFIX/bin/llvm-config" --version)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache HPX
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: ~/hpx
+          key: hpx-${{ steps.hpx.outputs.sha }}-clang-${{ steps.hpx.outputs.llvm }}-${{ matrix.os }}
+
+      - name: Build HPX
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          git clone --filter=blob:none https://github.com/TheHPXProject/hpx.git src
+          git -C src checkout ${{ steps.hpx.outputs.sha }}
+          # Apple's linker doesn't read the archives of LLVM's ar
+          cmake -S src -B hpx-build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_AR=/usr/bin/ar -DCMAKE_RANLIB=/usr/bin/ranlib \
+            -DCMAKE_INSTALL_PREFIX=$HOME/hpx \
+            -DHPX_WITH_DISTRIBUTED_RUNTIME=OFF -DHPX_WITH_NETWORKING=OFF \
+            -DHPX_WITH_EXAMPLES=OFF -DHPX_WITH_TESTS=OFF \
+            -DHPX_WITH_MALLOC=system -DHPX_WITH_FETCH_ASIO=ON
+          cmake --build hpx-build
+          cmake --install hpx-build
+
+      - name: Build
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DLLVM_DIR=$LLVM_PREFIX/lib/cmake/llvm \
+            -DHPX_DIR=$HOME/hpx/lib/cmake/HPX \
+            -DHPX_LLVM_PLUGINS_LIT=$HOME/lit/bin/lit
+          cmake --build build
+
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+
+  # Windows, with MSYS2's LLVM, whose clang and opt link LLVM as a DLL and so
+  # can load the plugin (those of the official releases for Windows can't).
+  # lit runs on a Windows Python: with MSYS2's, it builds paths that Windows
+  # can't open. HPX doesn't build with MSYS2's clang (libc++ on Windows threads)
+  # yet, so this job runs the lit tests only.
+  windows:
+    runs-on: windows-2025
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: CLANG64
+          update: true
+          pacboy: >-
+            clang:p llvm:p llvm-tools:p lld:p cmake:p ninja:p
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install lit
+        shell: pwsh
+        run: |
+          python -m pip install -q lit
+          "LIT=$((Get-Command lit).Source)" >> $env:GITHUB_ENV
+
+      - name: Build
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DLLVM_DIR="$(cygpath -m /clang64/lib/cmake/llvm)" \
+            -DHPX_LLVM_PLUGINS_LIT="$(cygpath -m "$LIT")"
+          cmake --build build
+
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
