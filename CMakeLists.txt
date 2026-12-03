@@ -6,10 +6,12 @@
 
 cmake_minimum_required(VERSION 3.20)
 
+# C as well: the CMake package of some builds of LLVM (Homebrew's) checks for C
+# headers
 project(
   hpx_llvm_plugins
   VERSION 0.1.0
-  LANGUAGES CXX
+  LANGUAGES C CXX
 )
 
 option(HPX_LLVM_PLUGINS_WITH_TESTS "Build the tests" ON)
