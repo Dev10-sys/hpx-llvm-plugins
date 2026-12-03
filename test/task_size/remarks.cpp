@@ -7,7 +7,7 @@
 // The remarks say what was estimated, and why there is no estimate. They
 // point at the function the user wrote, not at the query in the header.
 
-// RUN: %clangxx --target=x86_64-unknown-linux-gnu -std=c++20 -O2 -g \
+// RUN: %clangxx --target=%target -std=c++20 -O2 -g \
 // RUN:   -I %inputs -c %s -o %t.o \
 // RUN:   -Rpass-analysis=hpx-task-size -Rpass-missed=hpx-task-size \
 // RUN:   > %t.remarks 2>&1
@@ -16,7 +16,7 @@
 // HEADER-NOT: task_time_query.hpp:{{[0-9]+}}:{{[0-9]+}}: remark
 
 // A function queried more than once gets one remark:
-// RUN: %clangxx --target=x86_64-unknown-linux-gnu -std=c++20 -O2 -g \
+// RUN: %clangxx --target=%target -std=c++20 -O2 -g \
 // RUN:   -I %inputs -c %s -o /dev/null -Rpass-analysis=hpx-task-size 2>&1 \
 // RUN:   | FileCheck --check-prefix=ONCE %s
 // ONCE: ps (nano)

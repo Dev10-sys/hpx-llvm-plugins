@@ -9,13 +9,13 @@
 // Linked with an object built without the plugin, whose query runs, the
 // program still links and that unit gets no estimate.
 
-// RUN: %clangxx --target=x86_64-unknown-linux-gnu -std=c++20 -O2 -I %inputs \
+// RUN: %clangxx --target=%target -std=c++20 -O2 -I %inputs \
 // RUN:   %s %inputs/second_unit.cpp -o %t && %t | FileCheck %s
 // CHECK: same estimate
 
-// RUN: %clangxx --target=x86_64-unknown-linux-gnu -std=c++20 -O2 -I %inputs \
+// RUN: %clangxx --target=%target -std=c++20 -O2 -I %inputs \
 // RUN:   -c %s -o %t.main.o
-// RUN: %plain_clangxx --target=x86_64-unknown-linux-gnu -std=c++20 -O2 \
+// RUN: %plain_clangxx --target=%target -std=c++20 -O2 \
 // RUN:   -I %inputs -c %inputs/second_unit.cpp -o %t.second.o
 // RUN: %plain_clangxx %t.main.o %t.second.o -o %t.mixed
 // RUN: %t.mixed | FileCheck --check-prefix=MIXED %s

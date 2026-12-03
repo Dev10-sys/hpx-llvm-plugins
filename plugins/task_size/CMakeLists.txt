@@ -31,6 +31,17 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
 endif()
 if(APPLE)
   target_link_options(hpx_task_size PRIVATE -undefined dynamic_lookup)
+elseif(WIN32)
+  # A DLL can't leave symbols undefined: it links against the LLVM DLL that
+  # clang and opt use, which only an LLVM built with LLVM_LINK_LLVM_DYLIB has
+  # (MSYS2's does, the official Windows releases don't).
+  if(NOT LLVM_LINK_LLVM_DYLIB)
+    message(
+      FATAL_ERROR
+        "On Windows, the plugin needs an LLVM built with LLVM_LINK_LLVM_DYLIB"
+    )
+  endif()
+  target_link_libraries(hpx_task_size PRIVATE LLVM)
 endif()
 
 install(TARGETS hpx_task_size LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR})

@@ -7,18 +7,18 @@
 // The queries are folded at every optimization level and in the pre-link
 // step of LTO, so that none reaches the object or the linker.
 
-// RUN: %clangxx --target=x86_64-unknown-linux-gnu -std=c++20 -O0 -I %inputs \
+// RUN: %clangxx --target=%target -std=c++20 -O0 -I %inputs \
 // RUN:   -S -emit-llvm %s -o - | FileCheck %s
-// RUN: %clangxx --target=x86_64-unknown-linux-gnu -std=c++20 -O1 -I %inputs \
+// RUN: %clangxx --target=%target -std=c++20 -O1 -I %inputs \
 // RUN:   -S -emit-llvm %s -o - | FileCheck %s
-// RUN: %clangxx --target=x86_64-unknown-linux-gnu -std=c++20 -O3 -I %inputs \
+// RUN: %clangxx --target=%target -std=c++20 -O3 -I %inputs \
 // RUN:   -S -emit-llvm %s -o - | FileCheck %s
-// RUN: %clangxx --target=x86_64-unknown-linux-gnu -std=c++20 -Os -I %inputs \
+// RUN: %clangxx --target=%target -std=c++20 -Os -I %inputs \
 // RUN:   -S -emit-llvm %s -o - | FileCheck %s
-// RUN: %clangxx --target=x86_64-unknown-linux-gnu -std=c++20 -O2 -I %inputs \
+// RUN: %clangxx --target=%target -std=c++20 -O2 -I %inputs \
 // RUN:   -flto=thin -c %s -o %t.thin.bc
 // RUN: %llvm-dis %t.thin.bc -o - | FileCheck %s
-// RUN: %clangxx --target=x86_64-unknown-linux-gnu -std=c++20 -O2 -I %inputs \
+// RUN: %clangxx --target=%target -std=c++20 -O2 -I %inputs \
 // RUN:   -flto=full -c %s -o %t.full.bc
 // RUN: %llvm-dis %t.full.bc -o - | FileCheck %s
 
@@ -28,7 +28,7 @@
 
 // The program gets the estimates at -O0 as well; there the code is not
 // optimized, so loops have no trip count:
-// RUN: %clangxx --target=x86_64-unknown-linux-gnu -std=c++20 -O0 -I %inputs \
+// RUN: %clangxx --target=%target -std=c++20 -O0 -I %inputs \
 // RUN:   %s -o %t.o0 && %t.o0 | FileCheck --check-prefix=RUN-O0 %s
 // RUN-O0: scale: known
 // RUN-O0: loop: unknown

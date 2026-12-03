@@ -6,13 +6,13 @@
 
 // The estimates the plugin folds into a program, checked by the program.
 
-// RUN: %clangxx --target=x86_64-unknown-linux-gnu -std=c++20 -O2 -I %inputs \
+// RUN: %clangxx --target=%target -std=c++20 -O2 -I %inputs \
 // RUN:   %s %inputs/opaque.cpp -o %t
 // RUN: %t | FileCheck %s
 // CHECK: all checks passed
 
 // No query and no probe is left in the code:
-// RUN: %clangxx --target=x86_64-unknown-linux-gnu -std=c++20 -O2 -I %inputs \
+// RUN: %clangxx --target=%target -std=c++20 -O2 -I %inputs \
 // RUN:   -S -emit-llvm %s -o - | FileCheck --check-prefix=IR %s
 // IR-NOT: call {{.*}}@hpx_task_time_ps_v1(
 // IR-NOT: define {{.*}}task_time_probe

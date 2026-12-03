@@ -37,6 +37,16 @@ if has_option(f"{tools}/opt", "-plugin-arg="):
 if has_option(config.clangxx, "-fpass-plugin-arg="):
     config.available_features.add("clang-plugin-arg")
 
+# The tests are written for the costs of x86-64. They build for it with the
+# operating system of the host, whose headers and libraries they use, and run
+# what they build: on macOS on Apple silicon with Rosetta. A Linux or Windows
+# host that can't run x86-64 code builds for itself.
+host_arch, host_rest = config.host_triple.split("-", 1)
+if host_arch in ("x86_64", "amd64") or "darwin" in host_rest:
+    config.substitutions.append(("%target", f"x86_64-{host_rest}"))
+else:
+    config.substitutions.append(("%target", config.host_triple))
+
 config.substitutions.append(
     ("%opt", f"{tools}/opt -load-pass-plugin={plugin}"))
 config.substitutions.append(
