@@ -152,6 +152,8 @@ jobs:
 
       - name: Install LLVM, HPX's dependencies and lit
         run: |
+          # the runners don't update Homebrew, whose LLVM may be older
+          brew update -q
           brew install llvm ninja hwloc boost
           llvm=$(brew --prefix llvm)
           echo "LLVM_PREFIX=$llvm" >> "$GITHUB_ENV"
