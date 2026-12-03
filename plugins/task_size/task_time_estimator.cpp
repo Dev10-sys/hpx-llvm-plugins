@@ -276,24 +276,41 @@ namespace hpx::llvm_plugins {
             return to_double(scev.getSignedRangeMin(s));
         }
 
-        // The largest value s can have if the code bounds it with constants:
-        // a constant, sums and constant multiples of bounded terms, a
-        // minimum with a bounded operand (a loop that ends at n or at 16,
-        // whichever comes first), and a signed maximum of bounded operands.
-        // The ranges of the values themselves are used for lower bounds
-        // only: an upper bound that follows from the type of a value (2^31
-        // for an int) says nothing about the loop.
-        std::optional<double> constant_upper_bound(
-            llvm::ScalarEvolution& scev, llvm::SCEV const* s)
+        // Whether s, a value the loop l doesn't change, is at least 0 when l
+        // is entered: always, or because a condition before the loop says so
+        // (n > 0 before a loop that runs n times).
+        bool non_negative_on_entry(llvm::ScalarEvolution& scev,
+            llvm::Loop const& l, llvm::SCEV const* s)
+        {
+            return scev.isKnownNonNegative(s) ||
+                scev.isKnownNonNegative(scev.applyLoopGuards(s, &l)) ||
+                scev.isLoopEntryGuardedByCond(&l, llvm::ICmpInst::ICMP_SGE, s,
+                    scev.getZero(s->getType()));
+        }
+
+        // The largest value s can have when the loop l is entered, if the
+        // code bounds it with constants: a constant, sums and constant
+        // multiples of bounded terms, a minimum with a bounded operand (a loop
+        // that ends at n or at 16, whichever comes first), and a signed
+        // maximum of bounded operands. The ranges of the values themselves
+        // are used for lower bounds only: an upper bound that follows from
+        // the type of a value (2^31 for an int) says nothing about the loop.
+        std::optional<double> constant_upper_bound(llvm::ScalarEvolution& scev,
+            llvm::Loop const& l, llvm::SCEV const* s)
         {
             if (auto const* c = llvm::dyn_cast<llvm::SCEVConstant>(s))
             {
                 return to_double(c->getAPInt());
             }
 
+            // a negative operand becomes a large unsigned number
             if (auto const* zext = llvm::dyn_cast<llvm::SCEVZeroExtendExpr>(s))
             {
-                return constant_upper_bound(scev, zext->getOperand());
+                if (!non_negative_on_entry(scev, l, zext->getOperand()))
+                {
+                    return std::nullopt;
+                }
+                return constant_upper_bound(scev, l, zext->getOperand());
             }
 
             if (auto const* add = llvm::dyn_cast<llvm::SCEVAddExpr>(s))
@@ -301,7 +318,8 @@ namespace hpx::llvm_plugins {
                 double sum = 0.0;
                 for (llvm::SCEVUse const op : add->operands())
                 {
-                    auto const b = constant_upper_bound(scev, op.getPointer());
+                    auto const b =
+                        constant_upper_bound(scev, l, op.getPointer());
                     if (!b)
                     {
                         return std::nullopt;
@@ -325,7 +343,7 @@ namespace hpx::llvm_plugins {
                 }
                 llvm::SCEV const* term = mul->getOperand(1);
                 auto const b = *k < 0.0 ? range_lower_bound(scev, term) :
-                                          constant_upper_bound(scev, term);
+                                          constant_upper_bound(scev, l, term);
                 if (!b)
                 {
                     return std::nullopt;
@@ -338,7 +356,8 @@ namespace hpx::llvm_plugins {
                 std::optional<double> bound;
                 for (llvm::SCEVUse const op : m->operands())
                 {
-                    auto const b = constant_upper_bound(scev, op.getPointer());
+                    auto const b =
+                        constant_upper_bound(scev, l, op.getPointer());
                     if (!b)
                     {
                         return std::nullopt;
@@ -360,14 +379,19 @@ namespace hpx::llvm_plugins {
                 operands = sm->operands();
             }
 
-            // the minimum is at most each of its operands; a negative
-            // constant is a large unsigned number and bounds no unsigned
-            // minimum
+            // the minimum is at most each of its operands; an operand that
+            // may be negative is a large unsigned number and bounds no
+            // unsigned minimum
             std::optional<double> bound;
             for (llvm::SCEVUse const op : operands)
             {
-                if (auto const b = constant_upper_bound(scev, op.getPointer());
-                    b && (is_signed || *b >= 0.0))
+                if (!is_signed &&
+                    !non_negative_on_entry(scev, l, op.getPointer()))
+                {
+                    continue;
+                }
+                if (auto const b =
+                        constant_upper_bound(scev, l, op.getPointer()))
                 {
                     bound = bound ? (std::min) (*bound, *b) : *b;
                 }
@@ -390,13 +414,16 @@ namespace hpx::llvm_plugins {
 
             llvm::SCEV const* const max_taken =
                 scev.getSymbolicMaxBackedgeTakenCount(&l);
-            if (llvm::isa<llvm::SCEVCouldNotCompute>(max_taken))
+            // the count is unsigned: one that may be negative as a signed
+            // number may be huge
+            if (llvm::isa<llvm::SCEVCouldNotCompute>(max_taken) ||
+                !non_negative_on_entry(scev, l, max_taken))
             {
                 return std::nullopt;
             }
             // below 2^53, where doubles still count exactly
             std::optional<double> const bound =
-                constant_upper_bound(scev, max_taken);
+                constant_upper_bound(scev, l, max_taken);
             if (!bound || *bound < 0.0 || *bound >= 9007199254740992.0)
             {
                 return std::nullopt;

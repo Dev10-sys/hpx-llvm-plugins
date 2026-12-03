@@ -108,6 +108,10 @@ The estimate is computed in cycles and multiplied by the duration of a cycle
   code provides one: `i < n && i < 16` runs at most 16 times. The bound has to
   follow from constants in the code. A bound that only follows from the type
   of the induction variable (2^31 for an `int`) is too large to be useful.
+  The trip count is unsigned, so a bound is only used if the value it bounds
+  cannot be negative when the loop is entered, by itself or by a condition
+  before the loop: for `n < 0`, `i < unsigned(std::min(n, 16))` runs about
+  2^32 times.
   Using an upper bound is deliberate: in the measurements in
   [HPX#8270](https://github.com/TheHPXProject/hpx/pull/8270), one core too
   many costs a loop a fraction of a microsecond, while too few cores for data

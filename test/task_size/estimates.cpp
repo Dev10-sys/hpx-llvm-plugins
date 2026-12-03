@@ -20,6 +20,7 @@
 
 #include "task_time_query.hpp"
 
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstddef>
@@ -193,6 +194,24 @@ int main()
         task_time_of<double*, std::size_t>(loop_n_at_most_16_unsigned);
     CHECK_BETWEEN(1, t_at_most_16_signed, t_100);
     CHECK_BETWEEN(1, t_at_most_16_unsigned, t_100);
+
+    // a signed minimum that may be negative bounds no unsigned count: with
+    // n < 0 these loops run about 2^32 times
+    auto loop_to_unsigned_min = [](double* x, int n) {
+        for (unsigned i = 0; i < static_cast<unsigned>(std::min(n, 16)); ++i)
+            x[i % 16] = 2.0 * x[i % 16] + 1.0;
+    };
+    auto loop_to_size_min = [](double* x, int n) {
+        std::size_t const end = static_cast<unsigned>(std::min(n, 16));
+        for (std::size_t i = 0; i != end; ++i)
+            x[i % 16] = 2.0 * x[i % 16] + 1.0;
+    };
+    std::int64_t const t_to_unsigned_min =
+        task_time_of<double*, int>(loop_to_unsigned_min);
+    std::int64_t const t_to_size_min =
+        task_time_of<double*, int>(loop_to_size_min);
+    CHECK(t_to_unsigned_min == 0);
+    CHECK(t_to_size_min == 0);
 
     // an atomic read-modify-write costs more than a plain update
     auto increment = [](std::atomic<int>& a) { a.fetch_add(1); };
