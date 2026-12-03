@@ -147,6 +147,9 @@ with the plugin before this rule). An
 address is computed from loaded data if the offset from its base pointer
 (`ScalarEvolution`) contains a value that is loaded or returned by a call.
 Loading the base pointer itself, as `v[i]` does for a `std::vector`, is fine.
+An offset or a stride read from memory counts as loaded data, such as a
+captured `n` in `m[i * n + j]`, since the captures of a lambda are loaded
+from the closure.
 Two cases are still estimated, since their data stays in the L1 cache: the
 array is a global or a local variable of at most 32 KiB, or the offsets span
 at most 32 KiB, as for `v[x & 63]`.

@@ -54,9 +54,11 @@ namespace hpx::llvm_plugins {
     // There is no estimate for a function that loops without a trip count
     // or a bound for it, has a loop with more than one entry, calls a
     // function whose code isn't in the module (other than the math functions
-    // of the C library), calls through a pointer, recurses, or contains
-    // inline assembly: a guess would be worse than nothing, as HPX treats an
-    // unknown size as no hint at all.
+    // of the C library), calls through a pointer, recurses, contains inline
+    // assembly, copies a number of bytes known only at run time, or accesses
+    // memory at addresses computed from data it loads (v[index[i]]): a guess
+    // would be worse than nothing, as HPX treats an unknown size as no hint
+    // at all.
     class task_time_estimator
     {
     public:

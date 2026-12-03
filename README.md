@@ -88,7 +88,9 @@ No estimate is computed, and the task size stays unknown, if the function
   `v[index[i]]` or `histogram[x].fetch_add(1)`. Such an access takes a few
   cycles or a few hundred, depending on whether the data is in the cache. It
   is estimated if the array is a global or local array of at most 32 KiB, or
-  if the offsets span at most 32 KiB (`v[x & 63]`).
+  if the offsets span at most 32 KiB (`v[x & 63]`). An offset or a stride
+  read from memory counts as well, such as a captured `n` in
+  `m[i * n + j]`.
 
 A plain function pointer, `inferred_task(&f)`, is called through the pointer
 and has no estimate, while `inferred_task([](double& x) { f(x); })` has one.
@@ -201,12 +203,13 @@ algorithms only in the five `for_loop`s of its legacy gravity kernels
 (`src/grid_fmm.cpp`). They run in parallel with `OCTOTIGER_WITH_GRAV_PAR=ON`,
 and are used with `--monopole_host_kernel_type=LEGACY
 --multipole_host_kernel_type=LEGACY`. None of the five bodies has an estimate:
-four loop over interaction lists whose lengths are loaded from memory, and
-one waits for a spinlock. The remarks point at these loops. Without an
-estimate, `task_size_chunk_size` chunks a loop as `par` does. The time of a
-gravity solve of the solid sphere test (median of 10 runs with 8 threads)
-was the same within the variation between runs, and so were the results,
-which match Octo-Tiger's reference values:
+four loop over interaction lists whose lengths are loaded from memory, and all
+five take a spinlock (one only with the fix described below), whose wait loop
+has no bound either. Each remark points at the first such loop in its body.
+Without an estimate, `task_size_chunk_size` chunks a loop as `par` does. The
+time of a gravity solve of the solid sphere test (median of 10 runs with 8
+threads) was the same within the variation between runs, and so were the
+results, which match Octo-Tiger's reference values:
 
 | `max_level` | par | inferred |
 |---:|---:|---:|
@@ -219,9 +222,11 @@ results change from run to run with more than one thread. The measurements
 were done with the lock added. With it, Octo-Tiger's 118 tests of the legacy
 kernels passed in both builds, except the white dwarf equilibrium test, which
 needs HPX with networking, and, in the run with the plugin, two of the values
-the star test prints at time step 11 (`ur` and `vr`), while its comparison of
-the output files passed. In a second run of the star test, `ur` matched its
-reference in both builds.
+the star test prints at time step 11 (`ur` and `vr`). These values change from
+run to run with or without the plugin: in three more runs of the star test in
+each build, `ur` and `vr` differed from the reference in one of the three,
+together with the position the test prints with them, while `a`, `ul`, `vl` and
+the comparison of the output files matched in every run.
 
 ## Requirements
 
