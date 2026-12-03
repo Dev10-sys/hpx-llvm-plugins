@@ -129,6 +129,21 @@ a pointer, is recursive, contains inline assembly, or copies a number of
 bytes that is only known at run time. HPX treats an unknown task size as no
 information at all, which is better than a wrong guess.
 
+Nor is there an estimate if the function reads or writes memory at an
+address computed from data it loads, a gather or a scatter (`v[index[i]]`).
+The target costs such an access like any other, a few cycles, while a miss in
+the cache costs hundreds: on the machine below, a body of four dependent
+loads from a table of 128 MiB was estimated at 3.7 ns while a call took 77 to
+585 ns, and with that estimate a loop over 1000 elements ran 2.0 to 2.4 times
+slower than with `par` ([bench/inferred_task_loops.cpp](../bench/inferred_task_loops.cpp)
+with the plugin before this rule). An
+address is computed from loaded data if the offset from its base pointer
+(`ScalarEvolution`) contains a value that is loaded or returned by a call.
+Loading the base pointer itself, as `v[i]` does for a `std::vector`, is fine.
+Two cases are still estimated, since their data stays in the L1 cache: the
+array is a global or a local variable of at most 32 KiB, or the offsets span
+at most 32 KiB, as for `v[x & 63]`.
+
 ## Accuracy
 
 [bench/estimate_accuracy.cpp](../bench/estimate_accuracy.cpp) estimates 13
@@ -198,10 +213,11 @@ the time is a factor of 1.4 in the number of cores.
   the primary templates of the traits, enabled by a macro that is defined
   when the plugin is used. This is a change to HPX and needs to be discussed
   with its maintainers.
-- **Memory.** The estimate assumes that loads and stores hit the L1 cache.
-  HPX computes the execution time of its builtin operations from the bytes
-  they access and the bandwidth of the cache level that holds the data of the
-  loop (`get_task_bytes`). The plugin could report the bytes a call reads and
+- **Memory.** The estimate assumes that loads and stores hit the L1 cache,
+  other than gathers and scatters, which get no estimate. HPX computes the
+  execution time of its builtin operations from the bytes they access and the
+  bandwidth of the cache level that holds the data of the loop
+  (`get_task_bytes`). The plugin could report the bytes a call reads and
   writes as well, but combining them with the compute time in the way
   `task_size_and_time::factor` expects needs a separate design.
 - **Stack sizes.** That a function never suspends, including everything it

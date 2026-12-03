@@ -83,7 +83,12 @@ No estimate is computed, and the task size stays unknown, if the function
   may be replaced at link time (a weak function),
 - calls a function through a pointer, is recursive, or contains inline
   assembly,
-- copies or sets a number of bytes that is only known at run time.
+- copies or sets a number of bytes that is only known at run time,
+- reads or writes memory at an address computed from data it loads, such as
+  `v[index[i]]` or `histogram[x].fetch_add(1)`. Such an access takes a few
+  cycles or a few hundred, depending on whether the data is in the cache. It
+  is estimated if the array is a global or local array of at most 32 KiB, or
+  if the offsets span at most 32 KiB (`v[x & 63]`).
 
 A plain function pointer, `inferred_task(&f)`, is called through the pointer
 and has no estimate, while `inferred_task([](double& x) { f(x); })` has one.
@@ -133,6 +138,91 @@ estimates are most accurate if the code is compiled for the machine it runs
 on, since the cost model is the one of the target. They are more often too
 high than too low, which is intentional (see [docs/design.md](docs/design.md)).
 
+## Loops with the estimate
+
+`bench/inferred_task_loops.cpp` runs `hpx::for_each` over `n` elements with
+`par` (par), with `par.with(task_size_chunk_size())` and
+`inferred_task(body)` (inferred), and with the same policy and
+`hpx::timed_task(body, t)` (timed), where `t` is the time of a call measured
+on one core before. Each loop runs many times in the same process. The table
+shows the median time of a loop with 8 threads, on the machine above, from
+one run:
+
+| Body | n | Call | Estimate | par | inferred | timed |
+|---|---:|---:|---:|---:|---:|---:|
+| `2 * x + 1` | 100 | 1.3 ns | 2.0 ns | 7.2 us | 0.2 us | 0.2 us |
+| `2 * x + 1` | 1000 | 0.6 ns | 2.0 ns | 7.6 us | 0.5 us | 0.6 us |
+| `2 * x + 1` | 10000 | 0.5 ns | 2.0 ns | 8.0 us | 3.4 us | 4.2 us |
+| `sin` | 100 | 19.8 ns | 18.0 ns | 7.3 us | 2.0 us | 2.0 us |
+| `sin` | 1000 | 17.2 ns | 18.0 ns | 11.1 us | 18.5 us | 18.2 us |
+| `sin` | 10000 | 18.0 ns | 18.0 ns | 64.2 us | 56.9 us | 54.1 us |
+| Inner loop of 256 | 10 | 471 ns | 3838 ns | 7.0 us | 5.2 us | 4.8 us |
+| Inner loop of 256 | 100 | 463 ns | 3838 ns | 25.2 us | 23.1 us | 31.5 us |
+| 4 random loads | 1000 | 94.3 ns | none | 33.6 us | 29.6 us | 34.2 us |
+
+- Short loops of cheap bodies run on fewer cores or on the calling thread,
+  and are 2.4 to 36 times faster than with `par`, as fast as with the
+  measured time.
+- `sin` over 1000 elements is slower. Its 18 us of work are less than what
+  `task_size_chunk_size` gives a core by default (8 chunks of at least
+  2.5 us), so it runs on one core, with the measured time as well. The
+  defaults can be changed with the configuration entries
+  `hpx.task_size_chunk_size.min_chunk_time_us` and
+  `hpx.task_size_chunk_size.chunks_per_core`.
+- The body with four dependent loads from a table of 128 MiB has no estimate
+  and runs as with `par`. With the estimate the target's costs give (3.7 ns,
+  while a call took 77 to 585 ns), which the plugin computed before it left
+  such bodies without one, the loop over 1000 elements ran 2.0 to 2.4 times
+  slower than with `par`.
+- For 10^6 elements, the times varied more between runs than between `par`,
+  inferred and timed.
+
+## Tests with applications
+
+The plugin was used with two HPX applications, with their loop bodies
+wrapped with `inferred_task` and their execution policies changed to
+`par.with(task_size_chunk_size())`.
+
+[parallelnumericalintegration](https://github.com/STEllAR-GROUP/parallelnumericalintegration)
+contains the examples of P. Diehl, S. R. Brandt and H. Kaiser, "Shared memory
+parallelism in Modern C++ and HPX" (WAMTA 2023). The body of the `for_each`
+of the Taylor series (`taylor_par_hpx`) is estimated at 61.6 ns. The body of
+the `for_loop` of the Mandelbrot set (`set_par_hpx`) has no estimate, since
+its inner loop over the pixels of a row (`j < pixel_y`) has no bound, and
+the remark points at that loop. The results are the same as without the plugin.
+The examples time a single call of their algorithms right after HPX has
+started. For 1000 terms, that time varied from run to run between 0.7 and
+64 ms for the original program, and between 0.2 and 34 ms with the changed
+policy compiled without the plugin, so the examples cannot show the effect
+of the estimate.
+
+[Octo-Tiger](https://github.com/STEllAR-GROUP/octotiger) uses HPX's parallel
+algorithms only in the five `for_loop`s of its legacy gravity kernels
+(`src/grid_fmm.cpp`). They run in parallel with `OCTOTIGER_WITH_GRAV_PAR=ON`,
+and are used with `--monopole_host_kernel_type=LEGACY
+--multipole_host_kernel_type=LEGACY`. None of the five bodies has an estimate:
+four loop over interaction lists whose lengths are loaded from memory, and
+one waits for a spinlock. The remarks point at these loops. Without an
+estimate, `task_size_chunk_size` chunks a loop as `par` does. The time of a
+gravity solve of the solid sphere test (median of 10 runs with 8 threads)
+was the same within the variation between runs, and so were the results,
+which match Octo-Tiger's reference values:
+
+| `max_level` | par | inferred |
+|---:|---:|---:|
+| 3 | 413 ms | 420 ms |
+| 4 | 2478 ms | 2419 ms |
+
+One of the five loops (in `compute_boundary_interactions_monopole_monopole`)
+adds to the expansions without the lock that the other four take, so that its
+results change from run to run with more than one thread. The measurements
+were done with the lock added. With it, Octo-Tiger's 118 tests of the legacy
+kernels passed in both builds, except the white dwarf equilibrium test, which
+needs HPX with networking, and, in the run with the plugin, two of the values
+the star test prints at time step 11 (`ur` and `vr`), while its comparison of
+the output files passed. In a second run of the star test, `ur` matched its
+reference in both builds.
+
 ## Requirements
 
 - CMake 3.20 or newer
@@ -165,8 +255,26 @@ CMake options:
 
 - `HPX_LLVM_PLUGINS_WITH_TESTS`: build the tests (Default=ON). The tests that
   use HPX are only built if HPX is found.
-- `HPX_LLVM_PLUGINS_WITH_BENCHMARKS`: build the accuracy benchmark
-  (Default=OFF).
+- `HPX_LLVM_PLUGINS_WITH_BENCHMARKS`: build the benchmarks (Default=OFF).
+  `inferred_task_loops` is only built if HPX is found.
+
+### Using the installed plugin from CMake
+
+`cmake --install . --prefix <prefix>` installs the plugin, the header
+`hpx/compiler/inferred_task.hpp` and a CMake package configuration. A project
+uses them with
+
+```cmake
+find_package(HPX REQUIRED)
+find_package(HPXLLVMPlugins 0.1 REQUIRED)
+target_link_libraries(app PRIVATE HPX::hpx HPXLLVMPlugins::task_size)
+```
+
+and `-DCMAKE_PREFIX_PATH=<prefix>`. The target `HPXLLVMPlugins::task_size`
+adds the include directory, and `-fpass-plugin` if the C++ compiler is the
+Clang of the LLVM version the plugin was built with. With any other compiler
+it prints a warning and adds only the include directory, so that
+`inferred_task(f)` behaves like `f`.
 
 ## Known issues and limitations
 
@@ -176,7 +284,11 @@ CMake options:
 - `hpx::traits::get_task_time<F>` has no argument types, so an execution time
   can only be estimated for functions with a single, non-template call
   operator. Generic lambdas only get a task size.
-- The estimate assumes that loads and stores hit the L1 cache.
+- The estimate assumes that loads and stores hit the L1 cache, other than
+  those at addresses computed from loaded data.
+- A good estimate does not always make a loop faster: how many cores a loop
+  gets for an estimate is decided by `task_size_chunk_size` (see `sin` over
+  1000 elements above).
 - The plugin has only been tested on x86-64 Linux.
 
 If you find a bug or have a question, please open an issue in the
