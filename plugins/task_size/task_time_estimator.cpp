@@ -26,11 +26,13 @@
 #include <llvm/IR/ConstantRange.h>
 #include <llvm/IR/Constants.h>
 #include <llvm/IR/DataLayout.h>
+#include <llvm/IR/DerivedTypes.h>
 #include <llvm/IR/Function.h>
 #include <llvm/IR/GlobalVariable.h>
 #include <llvm/IR/InstrTypes.h>
 #include <llvm/IR/Instructions.h>
 #include <llvm/IR/IntrinsicInst.h>
+#include <llvm/IR/Intrinsics.h>
 #include <llvm/IR/Module.h>
 #include <llvm/Support/Casting.h>
 
@@ -401,6 +403,35 @@ namespace hpx::llvm_plugins {
             }
             return static_cast<std::uint64_t>(*bound) + 1;
         }
+
+        // The run time of the math function of the C library that call, an
+        // intrinsic, stands for (llvm.sin for sin), for each element of a
+        // vector.
+        std::optional<double> math_intrinsic_cycles(
+            llvm::IntrinsicInst const& call)
+        {
+            llvm::StringRef name =
+                llvm::Intrinsic::getBaseName(call.getIntrinsicID());
+            if (!name.consume_front("llvm."))
+            {
+                return std::nullopt;
+            }
+            std::optional<double> const cycles = math_function_cycles(name);
+            if (!cycles)
+            {
+                return std::nullopt;
+            }
+            if (auto const* vector =
+                    llvm::dyn_cast<llvm::FixedVectorType>(call.getType()))
+            {
+                return *cycles * vector->getNumElements();
+            }
+            if (call.getType()->isVectorTy())
+            {
+                return std::nullopt;
+            }
+            return cycles;
+        }
     }    // namespace
 
     std::optional<double> math_function_cycles(llvm::StringRef const name)
@@ -516,9 +547,15 @@ namespace hpx::llvm_plugins {
             return time;
         }
 
-        if (llvm::isa<llvm::IntrinsicInst>(call))
+        if (auto const* intrinsic = llvm::dyn_cast<llvm::IntrinsicInst>(&call))
         {
-            return instruction_cycles(tti, call);
+            task_time_estimate time = instruction_cycles(tti, call);
+            if (auto const cycles = math_intrinsic_cycles(*intrinsic);
+                cycles && time.known())
+            {
+                time.cycles = (std::max) (time.cycles, *cycles);
+            }
+            return time;
         }
 
         // a nested query costs a call; the plugin replaces it as well

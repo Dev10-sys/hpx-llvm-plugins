@@ -115,7 +115,10 @@ The estimate is computed in cycles and multiplied by the duration of a cycle
 - A call costs the estimate of the callee if the callee is defined in the
   module and cannot be replaced at link time. Calls to math functions of the
   C library use costs from a table (measured for `sqrt`, `exp`, `log`, `sin`
-  and `pow` with glibc 2.43).
+  and `pow` with glibc 2.43). Their intrinsics, which Clang emits instead
+  with `-fno-math-errno` or `-ffast-math` (`llvm.sin`), cost at least as
+  much: x86-64 reports the cost of any call for them, so that `sin` was
+  estimated at 4.0 ns with `-ffast-math` and at 17.3 ns without.
 - Blocks that cannot reach a return are not counted. They end in a `throw`, a
   call that does not return, or unreachable code. Otherwise every
   `std::vector::at` and every `throw` would prevent an estimate, as they call

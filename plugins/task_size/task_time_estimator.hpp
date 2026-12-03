@@ -79,11 +79,11 @@ namespace hpx::llvm_plugins {
     };
 
     // The run time in cycles of a call of a math function of the C library
-    // (sin, sinf, sinl, ...), nullopt for any other name. Most of these
-    // calls become intrinsics, which the target gives a cost; these are for
-    // the ones that don't (with -fmath-errno, or without an intrinsic). The
-    // numbers are glibc's on x86-64 (see the table), which is all a task size
-    // needs: sizes are a hundred times apart.
+    // (sin, sinf, sinl, ...), nullopt for any other name. It is used for
+    // calls of the function and as the least cost of its intrinsic
+    // (llvm.sin), which targets that call the library for it cost as any
+    // call. The numbers are glibc's on x86-64 (see the table), which is all a
+    // task size needs: sizes are a hundred times apart.
     [[nodiscard]] std::optional<double> math_function_cycles(
         llvm::StringRef name);
 

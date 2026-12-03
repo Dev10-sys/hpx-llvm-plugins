@@ -129,6 +129,14 @@ int main()
     std::int64_t const t_sin = task_time_of<double&>(calls_sin);
     CHECK_BETWEEN(1, t_helper, small_ps - 1);
     CHECK_BETWEEN(t_scale, t_sin, small_ps - 1);
+    // without errno (-fno-math-errno, -ffast-math) sin is an intrinsic,
+    // which costs as much
+    auto calls_sin_intrinsic = [](double& x) {
+        x = __builtin_elementwise_sin(x);
+    };
+    std::int64_t const t_sin_intrinsic =
+        task_time_of<double&>(calls_sin_intrinsic);
+    CHECK_BETWEEN(0.8 * t_sin, t_sin_intrinsic, 1.2 * t_sin);
     CHECK(task_time_of<double&>(calls_opaque) == 0);
     CHECK(task_time_of<double&>(calls_replaceable) == 0);
     std::int64_t const t_pointer =
