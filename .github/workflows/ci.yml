@@ -17,8 +17,9 @@ concurrency:
 jobs:
   format:
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: clang-format 20 (the version HPX checks with)
         run: |
           sudo apt-get update -q
@@ -43,11 +44,12 @@ jobs:
             os: ubuntu-24.04-arm
     # 24 is LLVM's main branch, whose API may change under the plugin
     continue-on-error: ${{ matrix.llvm == 24 }}
+    timeout-minutes: 90
     env:
       CC: clang-${{ matrix.llvm }}
       CXX: clang++-${{ matrix.llvm }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install LLVM ${{ matrix.llvm }}
         run: |
@@ -67,7 +69,7 @@ jobs:
 
       - name: Cache HPX
         id: cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/hpx
           key: hpx-${{ steps.hpx.outputs.sha }}-clang-${{ matrix.llvm }}-${{ matrix.os }}
@@ -90,7 +92,8 @@ jobs:
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DLLVM_DIR=/usr/lib/llvm-${{ matrix.llvm }}/lib/cmake/llvm \
             -DHPX_DIR=$HOME/hpx/lib/cmake/HPX \
-            -DHPX_LLVM_PLUGINS_WITH_BENCHMARKS=ON
+            -DHPX_LLVM_PLUGINS_WITH_BENCHMARKS=ON \
+            -DHPX_LLVM_PLUGINS_WITH_WARNINGS_AS_ERRORS=ON
           cmake --build build
 
       - name: Test
@@ -109,11 +112,12 @@ jobs:
   # loaded into clang and opt with the sanitizer runtime preloaded.
   sanitizers:
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     env:
       CC: clang-23
       CXX: clang++-23
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install LLVM 23
         run: |
@@ -127,6 +131,7 @@ jobs:
           flags="$flags -shared-libasan -fno-omit-frame-pointer"
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
             -DLLVM_DIR=/usr/lib/llvm-23/lib/cmake/llvm \
+            -DHPX_LLVM_PLUGINS_WITH_WARNINGS_AS_ERRORS=ON \
             -DCMAKE_CXX_FLAGS="$flags" \
             -DCMAKE_MODULE_LINKER_FLAGS="-fsanitize=address,undefined -shared-libasan"
           cmake --build build
@@ -138,17 +143,15 @@ jobs:
           export UBSAN_OPTIONS=print_stacktrace=1
           ctest --test-dir build --output-on-failure
 
-  # macOS, on Apple silicon and on Intel, with Homebrew's LLVM, whose clang and
-  # opt link LLVM as a shared library and so can load the plugin. On Apple
-  # silicon the lit tests run the x86-64 code they build with Rosetta.
+  # macOS on Apple silicon, with Homebrew's LLVM, whose clang and opt link LLVM
+  # as a shared library and so can load the plugin. The lit tests run the
+  # x86-64 code they build with Rosetta. Homebrew no longer has a build of LLVM
+  # for Intel Macs, and building it there takes about six hours.
   macos:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-15, macos-15-intel]
-    runs-on: ${{ matrix.os }}
+    runs-on: macos-15
+    timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install LLVM, HPX's dependencies and lit
         run: |
@@ -172,10 +175,10 @@ jobs:
 
       - name: Cache HPX
         id: cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/hpx
-          key: hpx-${{ steps.hpx.outputs.sha }}-clang-${{ steps.hpx.outputs.llvm }}-${{ matrix.os }}
+          key: hpx-${{ steps.hpx.outputs.sha }}-clang-${{ steps.hpx.outputs.llvm }}-macos-15
 
       - name: Build HPX
         if: steps.cache.outputs.cache-hit != 'true'
@@ -197,7 +200,8 @@ jobs:
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DLLVM_DIR=$LLVM_PREFIX/lib/cmake/llvm \
             -DHPX_DIR=$HOME/hpx/lib/cmake/HPX \
-            -DHPX_LLVM_PLUGINS_LIT=$HOME/lit/bin/lit
+            -DHPX_LLVM_PLUGINS_LIT=$HOME/lit/bin/lit \
+            -DHPX_LLVM_PLUGINS_WITH_WARNINGS_AS_ERRORS=ON
           cmake --build build
 
       - name: Test
@@ -210,11 +214,12 @@ jobs:
   # yet, so this job runs the lit tests only.
   windows:
     runs-on: windows-2025
+    timeout-minutes: 45
     defaults:
       run:
         shell: msys2 {0}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: msys2/setup-msys2@v2
         with:
@@ -223,7 +228,7 @@ jobs:
           pacboy: >-
             clang:p llvm:p llvm-tools:p lld:p cmake:p ninja:p
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
@@ -237,7 +242,8 @@ jobs:
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DLLVM_DIR="$(cygpath -m /clang64/lib/cmake/llvm)" \
-            -DHPX_LLVM_PLUGINS_LIT="$(cygpath -m "$LIT")"
+            -DHPX_LLVM_PLUGINS_LIT="$(cygpath -m "$LIT")" \
+            -DHPX_LLVM_PLUGINS_WITH_WARNINGS_AS_ERRORS=ON
           cmake --build build
 
       - name: Test
