@@ -133,8 +133,11 @@ has more than one entry (`LoopInfo` does not recognize such a loop, so there
 is no trip count, only the guess of `BlockFrequencyInfo`). There is also no
 estimate if the function calls code that is not in the module, calls through
 a pointer, is recursive, contains inline assembly, or copies a number of
-bytes that is only known at run time. HPX treats an unknown task size as no
-information at all, which is better than a wrong guess.
+bytes that is only known at run time. Nor is there one for a function that
+never returns, such as an endless loop or a function that always throws: all
+of its code is in blocks that are not counted, and it would otherwise be
+estimated at the smallest time there is. HPX treats an unknown task size as
+no information at all, which is better than a wrong guess.
 
 Nor is there an estimate if the function reads or writes memory at an
 address computed from data it loads, a gather or a scatter (`v[index[i]]`).
@@ -152,7 +155,9 @@ captured `n` in `m[i * n + j]`, since the captures of a lambda are loaded
 from the closure.
 Two cases are still estimated, since their data stays in the L1 cache: the
 array is a global or a local variable of at most 32 KiB, or the offsets span
-at most 32 KiB, as for `v[x & 63]`.
+at most 32 KiB, as for `v[x & 63]`. An array declared without its length
+(`extern int table[];`) has the type of an empty array in the module, so its
+size is taken as unknown.
 
 ## Accuracy
 
@@ -204,6 +209,14 @@ With only the cost reported by the target (4 cycles for any length), the copy
 of 64 KiB was estimated at 2 ns. The copy of 4 KiB is close to the boundary
 between nano and small (100 ns) and is estimated as small.
 
+The benchmark was also run on Windows on the same machine, built for
+`-march=x86-64` with the Clang of MSYS2 (CLANG64, whose programs use the C
+library of Windows), in three runs pinned to one core. The median ratio was
+1.9 to 2.3, about as on Linux, and the math functions were faster than with
+glibc (`sin` 4.5 to 7.2 ns). The copy of 64 KiB, however, took 20 to 23 us,
+about eight times its estimate and five to ten times as long as with glibc,
+so that it is a medium task estimated as small.
+
 The task sizes differ by a factor of 100, so an estimate within a factor of
 two gives the correct task size unless the time is close to a boundary. Where
 the time is used directly (`task_size_chunk_size` with a core cost), the
@@ -236,6 +249,9 @@ the time is a factor of 1.4 in the number of cores.
   This needs the same analysis and a list of the HPX functions that may
   suspend. Unlike a wrong task size, a wrong answer here crashes the program,
   so every unknown call has to be treated as possibly suspending.
-- **Other targets.** The tests and the measurements were done on x86-64
-  Linux. The plugin itself does not depend on the target. The tests specify
-  the target only to get reproducible numbers.
+- **Other targets.** The plugin itself does not depend on the target, and
+  the CI runs its tests on x86-64 and AArch64 Linux, on macOS on Apple
+  silicon and on Windows. The tests build for x86-64 wherever the host can
+  run it, to get the same numbers everywhere; on AArch64 Linux they build for
+  the host. The measurements were only done on x86-64 Linux, and the costs of
+  the math functions are those of glibc on x86-64.

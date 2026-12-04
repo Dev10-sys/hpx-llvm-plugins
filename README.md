@@ -83,14 +83,15 @@ No estimate is computed, and the task size stays unknown, if the function
   may be replaced at link time (a weak function),
 - calls a function through a pointer, is recursive, or contains inline
   assembly,
+- never returns, such as an endless loop or a function that always throws,
 - copies or sets a number of bytes that is only known at run time,
 - reads or writes memory at an address computed from data it loads, such as
   `v[index[i]]` or `histogram[x].fetch_add(1)`. Such an access takes a few
   cycles or a few hundred, depending on whether the data is in the cache. It
-  is estimated if the array is a global or local array of at most 32 KiB, or
-  if the offsets span at most 32 KiB (`v[x & 63]`). An offset or a stride
-  read from memory counts as well, such as a captured `n` in
-  `m[i * n + j]`.
+  is estimated if the array is a global or local array of at most 32 KiB
+  whose length is known (not `extern int table[];`), or if the offsets span
+  at most 32 KiB (`v[x & 63]`). An offset or a stride read from memory counts
+  as well, such as a captured `n` in `m[i * n + j]`.
 
 A plain function pointer, `inferred_task(&f)`, is called through the pointer
 and has no estimate, while `inferred_task([](double& x) { f(x); })` has one.
@@ -234,8 +235,30 @@ the comparison of the output files matched in every run.
 - LLVM 23 or newer, including its CMake configuration files (`llvm-23-dev` on
   Debian and Ubuntu)
 - Clang of the same LLVM version, to compile code with the plugin
+- For the tests, `lit`, `FileCheck` and `not` (`llvm-23-tools` on Debian and
+  Ubuntu; elsewhere `pip install lit`)
 - HPX master from 2026-11-27 or newer, for `inferred_task.hpp` and the HPX
   tests (no HPX release has `hpx::traits::get_task_time` yet)
+
+## Platforms
+
+The CI builds the plugin and runs its tests on
+
+- Linux on x86-64, with LLVM 23 and 24 from
+  [apt.llvm.org](https://apt.llvm.org), and with AddressSanitizer and
+  UndefinedBehaviorSanitizer,
+- Linux on AArch64, with LLVM 23,
+- macOS on Apple silicon, with the LLVM of Homebrew,
+- Windows, with the LLVM of the CLANG64 environment of
+  [MSYS2](https://www.msys2.org).
+
+The HPX tests run on Linux and macOS. HPX does not build with the Clang of
+MSYS2 yet, so on Windows only the tests of the plugin run.
+
+A plugin can only be loaded by a `clang` and `opt` that link LLVM as a shared
+library. This is the case for the packages above, but not for the official
+LLVM installer for Windows. Intel Macs are not tested, since Homebrew no
+longer provides LLVM for them.
 
 ## Building
 
@@ -253,8 +276,8 @@ ctest --output-on-failure
 
 where `<hpx_dir>` is the directory containing the HPX CMake configuration
 files (`<prefix>/lib/cmake/HPX`). The plugin is `lib/hpx_task_size.so` in the
-build directory. It can only be loaded by the Clang of the LLVM version it
-was built with.
+build directory (`lib/hpx_task_size.dll` on Windows). It can only be loaded
+by the Clang of the LLVM version it was built with.
 
 CMake options:
 
@@ -262,6 +285,10 @@ CMake options:
   use HPX are only built if HPX is found.
 - `HPX_LLVM_PLUGINS_WITH_BENCHMARKS`: build the benchmarks (Default=OFF).
   `inferred_task_loops` is only built if HPX is found.
+- `HPX_LLVM_PLUGINS_WITH_WARNINGS_AS_ERRORS`: turn the compiler's warnings
+  for the plugin into errors (Default=OFF, ON in the CI).
+- `HPX_LLVM_PLUGINS_LIT`: the `lit` to run the tests with, if CMake does not
+  find it next to the LLVM tools.
 
 ### Using the installed plugin from CMake
 
@@ -294,7 +321,11 @@ it prints a warning and adds only the include directory, so that
 - A good estimate does not always make a loop faster: how many cores a loop
   gets for an estimate is decided by `task_size_chunk_size` (see `sin` over
   1000 elements above).
-- The plugin has only been tested on x86-64 Linux.
+- The estimates were compared with measured times on x86-64 only, on Linux
+  and on Windows. On other targets they use the costs of that target, and the
+  costs of the math functions measured with glibc on x86-64. On Windows, a
+  copy of 64 KiB took eight times its estimate (see
+  [docs/design.md](docs/design.md#accuracy)).
 
 If you find a bug or have a question, please open an issue in the
 [issue tracker](https://github.com/Dev10-sys/hpx-llvm-plugins/issues) of this
