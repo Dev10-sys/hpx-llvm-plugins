@@ -18,6 +18,9 @@ option(HPX_LLVM_PLUGINS_WITH_TESTS "Build the tests" ON)
 option(HPX_LLVM_PLUGINS_WITH_BENCHMARKS
        "Build the benchmark of the estimates (needs the clang of LLVM)" OFF
 )
+option(HPX_LLVM_PLUGINS_WITH_WARNINGS_AS_ERRORS
+       "Turn the compiler's warnings for the plugins into errors" OFF
+)
 
 find_package(LLVM REQUIRED CONFIG)
 if(LLVM_VERSION_MAJOR VERSION_LESS 23)
