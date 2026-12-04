@@ -4,8 +4,8 @@
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-// A function and an array the tests don't see the definitions of: they are
-// in another translation unit.
+// A function and an array whose definitions the tests don't see: they are in
+// another translation unit.
 
 void opaque_update(double& x)
 {

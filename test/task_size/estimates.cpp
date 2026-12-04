@@ -240,8 +240,7 @@ int main()
     auto unsized = [](int& i) { i = table_of_unknown_length[i]; };
     CHECK(task_time_of<int&>(unsized) == 0);
 
-    // a function that never returns runs only code that doesn't count for
-    // a call that returns: no estimate, not the smallest one
+    // a function that never returns has no estimate, not the smallest one
     auto forever = [](std::atomic<int>& a) {
         for (;;)
             a.fetch_add(1);

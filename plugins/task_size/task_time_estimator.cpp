@@ -700,8 +700,8 @@ namespace hpx::llvm_plugins {
             }
         }
 
-        // all a function that can't return runs (until it throws, ends the
-        // program or forever) is code that doesn't count
+        // A function that can't return, such as an endless loop, runs only
+        // blocks that don't count: it would get the smallest estimate.
         if (!returning.contains(&f.getEntryBlock()))
         {
             return unknown("never returns", llvm::DebugLoc());
