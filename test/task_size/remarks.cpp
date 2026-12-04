@@ -24,6 +24,8 @@
 
 #include "task_time_query.hpp"
 
+#include <atomic>
+
 void opaque_update(double& x);
 
 __attribute__((noinline)) int fib(int n)
@@ -43,7 +45,7 @@ inline int escape_time(double c)
     return 0;
 }
 
-std::int64_t estimates[10];
+std::int64_t estimates[11];
 double* values;
 
 void query()
@@ -101,4 +103,11 @@ void query()
             out[j] = escape_time(0.01 * j);
     };
     estimates[9] = task_time_of<int*, int>(rows);
+
+    // CHECK-DAG: remarks.cpp:[[@LINE+1]]:{{.*}} no run time {{.*}}: it never returns
+    auto forever = [](std::atomic<int>& a) {
+        for (;;)
+            a.fetch_add(1);
+    };
+    estimates[10] = task_time_of<std::atomic<int>&>(forever);
 }

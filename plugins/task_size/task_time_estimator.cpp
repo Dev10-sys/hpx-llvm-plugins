@@ -159,8 +159,20 @@ namespace hpx::llvm_plugins {
             if (auto const* global =
                     llvm::dyn_cast<llvm::GlobalVariable>(object))
             {
-                return dl.getTypeAllocSize(global->getValueType())
-                    .getFixedValue();
+                // an array declared without its length (extern int t[];)
+                // has the type of an empty one
+                llvm::Type* const type = global->getValueType();
+                if (!type->isSized())
+                {
+                    return std::nullopt;
+                }
+                std::uint64_t const size =
+                    dl.getTypeAllocSize(type).getFixedValue();
+                if (size == 0)
+                {
+                    return std::nullopt;
+                }
+                return size;
             }
             if (auto const* alloca = llvm::dyn_cast<llvm::AllocaInst>(object))
             {
@@ -686,6 +698,13 @@ namespace hpx::llvm_plugins {
                     pending.push_back(pred);
                 }
             }
+        }
+
+        // all a function that can't return runs (until it throws, ends the
+        // program or forever) is code that doesn't count
+        if (!returning.contains(&f.getEntryBlock()))
+        {
+            return unknown("never returns", llvm::DebugLoc());
         }
 
         // BlockFrequencyInfo guesses how often a loop iterates from the

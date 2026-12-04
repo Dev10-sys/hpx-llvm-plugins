@@ -29,6 +29,7 @@
 #include <vector>
 
 void opaque_update(double& x);
+extern int table_of_unknown_length[];
 
 __attribute__((noinline)) void helper(double& x)
 {
@@ -234,6 +235,18 @@ int main()
     // the offsets of masked span 512 bytes, those of shifted 8 MiB
     CHECK_BETWEEN(1, task_time_of<int&>(masked), small_ps - 1);
     CHECK(task_time_of<int&>(shifted) == 0);
+
+    // an array declared without its length may be of any length
+    auto unsized = [](int& i) { i = table_of_unknown_length[i]; };
+    CHECK(task_time_of<int&>(unsized) == 0);
+
+    // a function that never returns runs only code that doesn't count for
+    // a call that returns: no estimate, not the smallest one
+    auto forever = [](std::atomic<int>& a) {
+        for (;;)
+            a.fetch_add(1);
+    };
+    CHECK(task_time_of<std::atomic<int>&>(forever) == 0);
 
     // a query inside an estimated function is replaced as well
     auto outer = [](double& x) {
