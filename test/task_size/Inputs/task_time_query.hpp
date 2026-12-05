@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <functional>
 #include <utility>
 
 extern "C" __attribute__((weak)) std::int64_t hpx_task_time_ps_v1(
@@ -26,31 +27,36 @@ extern "C" __attribute__((weak)) int hpx_task_never_suspends_v1(
     return 0;
 }
 
+// In a namespace of HPX, as the queries of HPX are: the remarks look past
+// them for the user's code.
 namespace hpx::compiler::detail {
 
     template <typename F, typename... Args>
     decltype(auto) task_time_probe(F f, Args... args)
     {
-        return std::forward<F>(f)(std::forward<Args>(args)...);
+        return std::invoke(std::forward<F>(f), std::forward<Args>(args)...);
+    }
+
+    // The estimated run time in picoseconds of a call of f with arguments of
+    // the types Args.
+    template <typename... Args, typename F>
+    std::int64_t task_time_of(F& f)
+    {
+        return hpx_task_time_ps_v1(
+            reinterpret_cast<void (*)()>(&task_time_probe<F&, Args...>));
+    }
+
+    // Whether a call of f with arguments of the types Args never suspends.
+    template <typename... Args, typename F>
+    bool never_suspends(F& f)
+    {
+        return hpx_task_never_suspends_v1(reinterpret_cast<void (*)()>(
+                   &task_time_probe<F&, Args...>)) != 0;
     }
 }    // namespace hpx::compiler::detail
 
-// The estimated run time in picoseconds of a call of f with arguments of the
-// types Args.
-template <typename... Args, typename F>
-std::int64_t task_time_of(F& f)
-{
-    return hpx_task_time_ps_v1(reinterpret_cast<void (*)()>(
-        &hpx::compiler::detail::task_time_probe<F&, Args...>));
-}
-
-// Whether a call of f with arguments of the types Args never suspends.
-template <typename... Args, typename F>
-bool never_suspends(F& f)
-{
-    return hpx_task_never_suspends_v1(reinterpret_cast<void (*)()>(
-               &hpx::compiler::detail::task_time_probe<F&, Args...>)) != 0;
-}
+using hpx::compiler::detail::never_suspends;
+using hpx::compiler::detail::task_time_of;
 
 inline int failures = 0;
 

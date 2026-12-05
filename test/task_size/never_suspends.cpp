@@ -28,6 +28,9 @@
 // REMARK-DAG: never suspends, it needs no stack (nostack)
 // REMARK-DAG: may suspend: it calls opaque_update(double&), whose code is not visible here
 // REMARK-DAG: may suspend: it calls a function through a pointer
+// RUN: FileCheck --check-prefix=HEADER %s < %t.remarks
+// HEADER-NOT: task_time_query.hpp:{{[0-9]+}}:{{[0-9]+}}: remark
+// HEADER-NOT: include/c++/{{.*}}: remark
 
 #include "task_time_query.hpp"
 
@@ -137,6 +140,11 @@ int main()
         x += 1.0;
     };
     CHECK(!never_suspends<double&>(locks));
+
+    // a function folded to a constant leaves no code of its own, its remark
+    // points at the query in this file
+    auto constant = [] { return 6 * 7; };
+    CHECK(never_suspends<>(constant));
 
     // a query inside a function is replaced by a constant: no call
     auto outer = [](double& x) {

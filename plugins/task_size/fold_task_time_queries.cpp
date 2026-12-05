@@ -24,6 +24,7 @@
 #include <llvm/Support/CommandLine.h>
 #include <llvm/Transforms/Utils/Local.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -116,9 +117,13 @@ namespace hpx::llvm_plugins {
             return name;
         }
 
-        bool is_library_scope(llvm::DIScope const* scope)
+        // Whether sp is a function of HPX or of the standard library: by its
+        // namespace, or, as the debug info of -gline-tables-only has no
+        // namespaces, by the directory of its header.
+        bool is_library_function(llvm::DISubprogram const* sp)
         {
-            for (; scope != nullptr; scope = scope->getScope())
+            for (llvm::DIScope const* scope = sp; scope != nullptr;
+                scope = scope->getScope())
             {
                 if (auto const* ns = llvm::dyn_cast<llvm::DINamespace>(scope);
                     ns != nullptr &&
@@ -127,7 +132,17 @@ namespace hpx::llvm_plugins {
                     return true;
                 }
             }
-            return false;
+
+            llvm::DIFile const* const file = sp->getFile();
+            if (file == nullptr)
+            {
+                return false;
+            }
+            std::string path =
+                file->getDirectory().str() + "/" + file->getFilename().str();
+            std::replace(path.begin(), path.end(), '\\', '/');
+            return path.find("/include/hpx/") != std::string::npos ||
+                path.find("/include/c++/") != std::string::npos;
         }
 
         // The function the user wrote that the probe calls, for the location
@@ -157,7 +172,7 @@ namespace hpx::llvm_plugins {
                     {
                         llvm::DISubprogram const* sp =
                             (*it)->getScope()->getSubprogram();
-                        if (sp != nullptr && !is_library_scope(sp))
+                        if (sp != nullptr && !is_library_function(sp))
                         {
                             return sp;
                         }
@@ -172,7 +187,7 @@ namespace hpx::llvm_plugins {
                     {
                         continue;
                     }
-                    if (!is_library_scope(sp))
+                    if (!is_library_function(sp))
                     {
                         return sp;
                     }
@@ -185,14 +200,28 @@ namespace hpx::llvm_plugins {
             return nullptr;
         }
 
+        // The function the user wrote or, if none is left in the probe (a
+        // function folded to a constant), the place in the user's code that
+        // asked, outside of the headers the query is inlined from.
         llvm::DiagnosticLocation remark_location(
             llvm::CallBase const* call, llvm::Function const* probe)
         {
-            llvm::DISubprogram const* const user =
-                probe != nullptr ? user_function(*probe) : nullptr;
-            return user != nullptr ?
-                llvm::DiagnosticLocation(user) :
-                llvm::DiagnosticLocation(call->getDebugLoc());
+            if (llvm::DISubprogram const* const user =
+                    probe != nullptr ? user_function(*probe) : nullptr)
+            {
+                return llvm::DiagnosticLocation(user);
+            }
+            for (llvm::DILocation const* l = call->getDebugLoc().get();
+                l != nullptr; l = l->getInlinedAt())
+            {
+                llvm::DISubprogram const* const sp =
+                    l->getScope()->getSubprogram();
+                if (sp != nullptr && !is_library_function(sp))
+                {
+                    return llvm::DiagnosticLocation(llvm::DebugLoc(l));
+                }
+            }
+            return llvm::DiagnosticLocation(call->getDebugLoc());
         }
 
         void emit_remark(folded_query const& query, std::int64_t const ps)

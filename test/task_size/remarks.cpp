@@ -14,6 +14,16 @@
 // RUN: FileCheck %s < %t.remarks
 // RUN: FileCheck --check-prefix=HEADER %s < %t.remarks
 // HEADER-NOT: task_time_query.hpp:{{[0-9]+}}:{{[0-9]+}}: remark
+// HEADER-NOT: include/c++/{{.*}}: remark
+
+// The same with the debug info of -gline-tables-only, which has no
+// namespaces to tell the code of the standard library by:
+// RUN: %clangxx --target=%target -std=c++20 -O2 -gline-tables-only \
+// RUN:   -I %inputs -c %s -o %t.lines.o \
+// RUN:   -Rpass-analysis=hpx-task-size -Rpass-missed=hpx-task-size \
+// RUN:   > %t.lines 2>&1
+// RUN: FileCheck %s < %t.lines
+// RUN: FileCheck --check-prefix=HEADER %s < %t.lines
 
 // A function queried more than once gets one remark:
 // RUN: %clangxx --target=%target -std=c++20 -O2 -g \
