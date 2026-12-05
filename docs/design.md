@@ -90,6 +90,11 @@ proposes that HPX asks itself, in a new header
   `inferred_task`.
 - Without the macro, or with another compiler, the code is the same as
   before.
+- The macro changes what HPX's templates do, so a program should define it
+  for all of its source files. A template instantiated for the same types in
+  a file with the macro and in one without it has two definitions, of which
+  the linker keeps one: either answer is valid, but the estimates of the
+  other file may be lost.
 
 HPX's unit tests `task_sizes_compiler` and `stack_size_compiler` replace the
 plugin by a strong definition of the query in another translation unit, which
@@ -115,7 +120,9 @@ the math functions, the allocation functions (`malloc`, the global
 the functions of the C++ ABI that throw and catch exceptions, and the members
 of the standard exception classes. Every other call, a call through a pointer,
 inline assembly, recursion or a function that may be replaced at link time
-makes the answer "may suspend".
+makes the answer "may suspend". The global `operator new` may be replaced at
+link time as well, by a program's own; the analysis assumes that it doesn't
+suspend.
 
 In HPX, `set_stack_size(stack_size, f)` gives a function without a stack size
 of its own no stack if the compiler proved that it never suspends and the

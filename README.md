@@ -54,6 +54,10 @@ clang++ -std=c++20 -O2 -DHPX_COMPILER_ANNOTATIONS \
 ```
 
 The CMake target `HPXLLVMPlugins::task_size` (see below) adds both flags.
+Give them to every source file of a program: the templates of HPX that ask
+the compiler are instantiated differently without the macro, and the linker
+keeps one of them, so that a source file compiled without it may lose the
+estimates of another.
 `hpx::threads::detail::set_stack_size` also gives a function that the plugin
 proves never to suspend no stack, where the default stack would be used.
 HPX does not read the stack size of a function when it creates a thread yet
@@ -147,7 +151,9 @@ Any other call, a call through a pointer, inline assembly or recursion makes
 the answer "may suspend", whether the function would suspend or not: a lock
 of the C library (`std::mutex`) blocks the core but does not suspend the HPX
 thread, and is still not proven. A thread without a stack that suspends ends
-the program, so unlike the estimate, the answer is a guarantee.
+the program, so unlike the estimate, the answer is a guarantee. It assumes
+that the allocation functions don't suspend: a program that replaces the
+global `operator new` by one that waits for HPX threads must not use it.
 
 ### Optimization remarks
 
