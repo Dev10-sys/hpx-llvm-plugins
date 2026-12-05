@@ -14,6 +14,12 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# The HPX to test with: master, or the branch of a fork with a change to HPX
+# that the plugin needs while it is under review
+env:
+  HPX_REPOSITORY: https://github.com/Dev10-sys/hpx.git
+  HPX_BRANCH: compiler-task-times
+
 jobs:
   format:
     runs-on: ubuntu-24.04
@@ -63,8 +69,8 @@ jobs:
       - name: The HPX commit to test with
         id: hpx
         run: |
-          sha=$(git ls-remote https://github.com/TheHPXProject/hpx.git \
-            refs/heads/master | cut -f1)
+          sha=$(git ls-remote "$HPX_REPOSITORY" "refs/heads/$HPX_BRANCH" \
+            | cut -f1)
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
 
       - name: Cache HPX
@@ -77,7 +83,7 @@ jobs:
       - name: Build HPX
         if: steps.cache.outputs.cache-hit != 'true'
         run: |
-          git clone --filter=blob:none https://github.com/TheHPXProject/hpx.git src
+          git clone --filter=blob:none "$HPX_REPOSITORY" src
           git -C src checkout ${{ steps.hpx.outputs.sha }}
           cmake -S src -B hpx-build -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_INSTALL_PREFIX=$HOME/hpx \
@@ -97,7 +103,9 @@ jobs:
           cmake --build build
 
       - name: Test
-        run: ctest --test-dir build --output-on-failure
+        run: |
+          grep HPX_LLVM_PLUGINS_HPX_ASKS_COMPILER: build/CMakeCache.txt
+          ctest --test-dir build --output-on-failure
 
       - name: Install, and use the installed package
         run: |
@@ -143,6 +151,48 @@ jobs:
           export UBSAN_OPTIONS=print_stacktrace=1
           ctest --test-dir build --output-on-failure
 
+  # HPX's own tests of the task sizes, built with warnings as errors: with
+  # Clang, which asks the compiler for run times (HPX_COMPILER_TASK_TIMES), and
+  # with GCC, which doesn't.
+  hpx-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        compiler: [clang-23, gcc-14]
+    steps:
+      - name: Install the compiler and HPX's dependencies
+        run: |
+          if [ "${{ matrix.compiler }}" = clang-23 ]; then
+            wget -q https://apt.llvm.org/llvm.sh
+            sudo bash llvm.sh 23
+            echo "CC=clang-23" >> "$GITHUB_ENV"
+            echo "CXX=clang++-23" >> "$GITHUB_ENV"
+          else
+            sudo apt-get update -q
+            sudo apt-get install -y -q g++-14
+            echo "CC=gcc-14" >> "$GITHUB_ENV"
+            echo "CXX=g++-14" >> "$GITHUB_ENV"
+          fi
+          sudo apt-get install -y -q libhwloc-dev libboost-dev ninja-build
+
+      - name: Build and run the tests
+        run: |
+          git clone --filter=blob:none --branch "$HPX_BRANCH" \
+            "$HPX_REPOSITORY" src
+          cmake -S src -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DHPX_WITH_DISTRIBUTED_RUNTIME=OFF -DHPX_WITH_NETWORKING=OFF \
+            -DHPX_WITH_EXAMPLES=OFF -DHPX_WITH_TESTS=ON \
+            -DHPX_WITH_MALLOC=system -DHPX_WITH_FETCH_ASIO=ON \
+            -DHPX_WITH_COMPILER_WARNINGS_AS_ERRORS=ON
+          tests="task_sizes_compiler task_sizes_timed task_sizes_multi_call
+            task_sizes_no_function task_sizes_predicates sized_function
+            timed_function task_size_hint"
+          cmake --build build --target $(printf '%s_test ' $tests)
+          ctest --test-dir build --output-on-failure \
+            -R "\.($(echo $tests | tr ' ' '|'))$"
+
   # macOS on Apple silicon, with Homebrew's LLVM, whose clang and opt link LLVM
   # as a shared library and so can load the plugin. The lit tests run the
   # x86-64 code they build with Rosetta. Homebrew no longer has a build of LLVM
@@ -168,8 +218,8 @@ jobs:
       - name: The HPX commit and the LLVM version to test with
         id: hpx
         run: |
-          sha=$(git ls-remote https://github.com/TheHPXProject/hpx.git \
-            refs/heads/master | cut -f1)
+          sha=$(git ls-remote "$HPX_REPOSITORY" "refs/heads/$HPX_BRANCH" \
+            | cut -f1)
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
           echo "llvm=$("$LLVM_PREFIX/bin/llvm-config" --version)" >> "$GITHUB_OUTPUT"
 
@@ -183,7 +233,7 @@ jobs:
       - name: Build HPX
         if: steps.cache.outputs.cache-hit != 'true'
         run: |
-          git clone --filter=blob:none https://github.com/TheHPXProject/hpx.git src
+          git clone --filter=blob:none "$HPX_REPOSITORY" src
           git -C src checkout ${{ steps.hpx.outputs.sha }}
           # Apple's linker doesn't read the archives of LLVM's ar
           cmake -S src -B hpx-build -G Ninja -DCMAKE_BUILD_TYPE=Release \
