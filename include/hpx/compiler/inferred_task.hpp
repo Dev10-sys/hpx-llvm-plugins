@@ -15,6 +15,11 @@
 ///
 /// A size or a run time the user gives always wins over the estimate:
 /// inferred_task(nano_task(f)) is a nano task whatever the compiler thinks.
+///
+/// An HPX that asks the compiler itself (compiled with
+/// HPX_COMPILER_TASK_TIMES, which the CMake target HPXLLVMPlugins::task_size
+/// defines) estimates the functions it runs without the wrapper. The wrapper
+/// is for an HPX that doesn't, and it works with both.
 
 #pragma once
 
@@ -29,15 +34,18 @@
 #include <cstdint>
 #include <type_traits>
 
-#if defined(__clang__) && !defined(HPX_COMPILER_NO_TASK_TIME_QUERIES)
+#if defined(__clang__) && !defined(_MSC_VER) &&                                \
+    !defined(HPX_COMPILER_NO_TASK_TIME_QUERIES)
 #define HPX_COMPILER_HAVE_TASK_TIME_QUERIES
 #endif
 
-#if defined(HPX_COMPILER_HAVE_TASK_TIME_QUERIES)
 // The query the plugin replaces: the run time of one call of the given probe
 // in picoseconds, 0 if there is no estimate. This definition is what runs if
 // the plugin is not loaded. It is weak so that the optimizer can't look into
-// it and fold the calls to 0 before the plugin gets to see them.
+// it and fold the calls to 0 before the plugin gets to see them. An HPX that
+// queries the compiler itself (HPX_COMPILER_TASK_TIMES) defines it already.
+#if defined(HPX_COMPILER_HAVE_TASK_TIME_QUERIES) &&                            \
+    !defined(HPX_HAVE_COMPILER_TASK_TIMES)
 extern "C" __attribute__((weak)) std::int64_t hpx_task_time_ps_v1(
     void (*)()) noexcept
 {

@@ -13,9 +13,11 @@ set_and_check(
 set_and_check(HPXLLVMPlugins_INCLUDE_DIR "@PACKAGE_CMAKE_INSTALL_INCLUDEDIR@")
 
 # HPXLLVMPlugins::task_size adds the include directory of
-# hpx/compiler/inferred_task.hpp and loads the plugin. Only the Clang of the
-# LLVM version the plugin was built with can load it: with any other compiler
-# the target adds the include directory only, and inferred_task(f) behaves as f.
+# hpx/compiler/inferred_task.hpp, loads the plugin and defines
+# HPX_COMPILER_TASK_TIMES, with which an HPX that supports it estimates the
+# functions it runs without inferred_task. Only the Clang of the LLVM version
+# the plugin was built with can load it: with any other compiler the target adds
+# the include directory only, and inferred_task(f) behaves as f.
 if(NOT TARGET HPXLLVMPlugins::task_size)
   add_library(HPXLLVMPlugins::task_size INTERFACE IMPORTED)
   set_target_properties(
@@ -33,6 +35,11 @@ if(NOT TARGET HPXLLVMPlugins::task_size)
       APPEND
       PROPERTY INTERFACE_COMPILE_OPTIONS
                "-fpass-plugin=${HPXLLVMPlugins_TASK_SIZE_PLUGIN}"
+    )
+    set_property(
+      TARGET HPXLLVMPlugins::task_size
+      APPEND
+      PROPERTY INTERFACE_COMPILE_DEFINITIONS HPX_COMPILER_TASK_TIMES
     )
   else()
     message(

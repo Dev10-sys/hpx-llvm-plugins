@@ -95,13 +95,12 @@ namespace hpx::llvm_plugins {
             return "large";
         }
 
-        // what the probe calls, as written in hpx/compiler/inferred_task.hpp:
-        // task_time_probe<F, Args...>
+        // what the probe calls, as written in hpx/compiler/inferred_task.hpp
+        // and in HPX's task_size.hpp: task_time_probe<F, Args...>
         std::string probed_function(llvm::Function const& probe)
         {
             std::string name = llvm::demangle(probe.getName());
-            constexpr llvm::StringRef prefix =
-                "hpx::compiler::detail::task_time_probe<";
+            constexpr llvm::StringRef prefix = "::task_time_probe<";
             if (auto const pos = name.find(prefix.data());
                 pos != std::string::npos)
             {
