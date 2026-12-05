@@ -9,16 +9,25 @@ name: CI
 on:
   push:
   pull_request:
+  # to test with another HPX, for instance with a change it is waiting for
+  workflow_dispatch:
+    inputs:
+      hpx_repository:
+        description: The repository of the HPX to test with
+        default: https://github.com/Dev10-sys/hpx.git
+      hpx_branch:
+        description: The branch of the HPX to test with
+        default: compiler-task-times
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}-${{ inputs.hpx_branch }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # The HPX to test with: master, or the branch of a fork with a change to HPX
 # that the plugin needs while it is under review
 env:
-  HPX_REPOSITORY: https://github.com/Dev10-sys/hpx.git
-  HPX_BRANCH: compiler-task-times
+  HPX_REPOSITORY: ${{ inputs.hpx_repository || 'https://github.com/Dev10-sys/hpx.git' }}
+  HPX_BRANCH: ${{ inputs.hpx_branch || 'compiler-task-times' }}
 
 jobs:
   format:

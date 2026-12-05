@@ -13,15 +13,22 @@
 
 #include <hpx/algorithm.hpp>
 #include <hpx/execution.hpp>
+#include <hpx/functional.hpp>
+#include <hpx/future.hpp>
 #include <hpx/init.hpp>
+#include <hpx/latch.hpp>
 #include <hpx/modules/testing.hpp>
 #include <hpx/modules/threading_base.hpp>
+#include <hpx/mutex.hpp>
+#include <hpx/thread.hpp>
 
 #include <hpx/compiler/inferred_task.hpp>
 
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <functional>
+#include <mutex>
 #include <numeric>
 #include <vector>
 
@@ -120,6 +127,62 @@ namespace {
         hpx::threads::detail::set_stack_size(
             stack_size, hpx::threads::large_stack([] { return 6 * 7; }));
         HPX_TEST(stack_size == thread_stacksize::large);
+
+        // the arguments hpx::async binds (deferred_call)
+        stack_size = thread_stacksize::default_;
+        hpx::threads::detail::set_stack_size(stack_size,
+            hpx::util::deferred_call([](int i) { return 6 * i; }, 7));
+        HPX_TEST(stack_size == thread_stacksize::nostack);
+    }
+
+    // HPX's own ways to suspend a thread are never proven not to
+    void suspending_functions_keep_their_stack()
+    {
+        using hpx::threads::thread_stacksize;
+
+        auto const stack_size_of = [](auto const& f) {
+            thread_stacksize stack_size = thread_stacksize::default_;
+            hpx::threads::detail::set_stack_size(stack_size, f);
+            return stack_size;
+        };
+
+        HPX_TEST(stack_size_of([] { hpx::this_thread::yield(); }) ==
+            thread_stacksize::default_);
+
+        hpx::mutex m;
+        HPX_TEST(stack_size_of([&m] { std::lock_guard<hpx::mutex> lock(m); }) ==
+            thread_stacksize::default_);
+
+        hpx::shared_future<int> const ready = hpx::make_ready_future(42);
+        HPX_TEST(stack_size_of([ready] { return ready.get(); }) ==
+            thread_stacksize::default_);
+
+        hpx::latch done(1);
+        HPX_TEST(stack_size_of([&done] { done.arrive_and_wait(); }) ==
+            thread_stacksize::default_);
+    }
+
+    // a thread without a stack runs a function proven never to suspend
+    void threads_without_a_stack_run()
+    {
+        using hpx::threads::thread_stacksize;
+
+        std::atomic<int> result(0);
+        auto const f = [&result] {
+            result.store(42, std::memory_order_release);
+        };
+        thread_stacksize stack_size = thread_stacksize::default_;
+        hpx::threads::detail::set_stack_size(stack_size, f);
+        HPX_TEST(stack_size == thread_stacksize::nostack);
+
+        hpx::post(hpx::execution::experimental::with_stacksize(
+                      hpx::execution::parallel_executor(), stack_size),
+            f);
+        while (result.load(std::memory_order_acquire) != 42)
+        {
+            hpx::this_thread::yield();
+        }
+        HPX_TEST_EQ(result.load(), 42);
     }
 
     void inferred_task_still_works()
@@ -156,6 +219,8 @@ namespace {
         what_the_compiler_cant_see_stays_unknown();
         sizes_and_times_of_the_user_win();
         stack_sizes();
+        suspending_functions_keep_their_stack();
+        threads_without_a_stack_run();
         inferred_task_still_works();
         algorithms_run_the_function();
         return hpx::local::finalize();
