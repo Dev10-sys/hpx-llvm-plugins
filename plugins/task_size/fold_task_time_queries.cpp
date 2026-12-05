@@ -5,6 +5,7 @@
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 #include "fold_task_time_queries.hpp"
+#include "suspension_analysis.hpp"
 #include "task_time_estimator.hpp"
 
 #include <llvm/ADT/SetVector.h>
@@ -28,6 +29,7 @@
 #include <cstdint>
 #include <limits>
 #include <string>
+#include <utility>
 
 #define DEBUG_TYPE "hpx-task-size"
 
@@ -183,14 +185,21 @@ namespace hpx::llvm_plugins {
             return nullptr;
         }
 
+        llvm::DiagnosticLocation remark_location(
+            llvm::CallBase const* call, llvm::Function const* probe)
+        {
+            llvm::DISubprogram const* const user =
+                probe != nullptr ? user_function(*probe) : nullptr;
+            return user != nullptr ?
+                llvm::DiagnosticLocation(user) :
+                llvm::DiagnosticLocation(call->getDebugLoc());
+        }
+
         void emit_remark(folded_query const& query, std::int64_t const ps)
         {
             llvm::OptimizationRemarkEmitter remarks(query.call->getFunction());
-            llvm::DISubprogram const* const user =
-                query.probe != nullptr ? user_function(*query.probe) : nullptr;
-            llvm::DiagnosticLocation const location = user != nullptr ?
-                llvm::DiagnosticLocation(user) :
-                llvm::DiagnosticLocation(query.call->getDebugLoc());
+            llvm::DiagnosticLocation const location =
+                remark_location(query.call, query.probe);
             llvm::BasicBlock const* const region = query.call->getParent();
 
             if (query.probe == nullptr)
@@ -235,46 +244,111 @@ namespace hpx::llvm_plugins {
             });
         }
 
-        void replace_call(llvm::CallBase* call, std::int64_t const ps)
+        struct folded_stack_query
+        {
+            llvm::CallBase* call;
+            llvm::Function* probe;
+            suspension_result suspension;
+        };
+
+        void emit_stack_remark(folded_stack_query const& query)
+        {
+            llvm::OptimizationRemarkEmitter remarks(query.call->getFunction());
+            if (query.probe == nullptr)
+            {
+                remarks.emit([&] {
+                    return llvm::OptimizationRemarkMissed(
+                               DEBUG_TYPE, "UnknownStackProbe", query.call)
+                        << "no stack size: the queried function is not known "
+                           "at compile time";
+                });
+                return;
+            }
+
+            llvm::DiagnosticLocation const location =
+                remark_location(query.call, query.probe);
+            llvm::BasicBlock const* const region = query.call->getParent();
+            std::string const what = probed_function(*query.probe);
+            if (query.suspension.never_suspends())
+            {
+                remarks.emit([&] {
+                    return llvm::OptimizationRemarkAnalysis(
+                               DEBUG_TYPE, "NeverSuspends", location, region)
+                        << "a call of " << llvm::ore::NV("Function", what)
+                        << " never suspends, it needs no stack (nostack)";
+                });
+                return;
+            }
+
+            remarks.emit([&] {
+                llvm::OptimizationRemarkMissed remark(
+                    DEBUG_TYPE, "MaySuspend", location, region);
+                remark << "a call of " << llvm::ore::NV("Function", what)
+                       << " may suspend: it "
+                       << llvm::ore::NV("Reason", query.suspension.reason);
+                if (query.suspension.location)
+                {
+                    remark << " ("
+                           << llvm::ore::NV(
+                                  "ReasonLoc", query.suspension.location)
+                           << ")";
+                }
+                return remark;
+            });
+        }
+
+        void replace_call(llvm::CallBase* call, std::int64_t const value)
         {
             call->replaceAllUsesWith(
-                llvm::ConstantInt::get(call->getType(), ps));
+                llvm::ConstantInt::get(call->getType(), value));
             if (auto* const invoke = llvm::dyn_cast<llvm::InvokeInst>(call))
             {
                 call = llvm::changeToCall(invoke);
             }
             call->eraseFromParent();
         }
+
+        // The calls of query with the probe each one asks about, nullptr if
+        // it isn't known at compile time. Other uses of query are no queries.
+        llvm::SmallVector<std::pair<llvm::CallBase*, llvm::Function*>, 16>
+        calls_of(llvm::Function* const query)
+        {
+            llvm::SmallVector<std::pair<llvm::CallBase*, llvm::Function*>, 16>
+                calls;
+            if (query == nullptr)
+            {
+                return calls;
+            }
+            for (llvm::User* user : query->users())
+            {
+                auto* const call = llvm::dyn_cast<llvm::CallBase>(user);
+                if (call == nullptr || call->getCalledOperand() != query ||
+                    call->arg_size() != 1)
+                {
+                    continue;
+                }
+                calls.emplace_back(call,
+                    llvm::dyn_cast<llvm::Function>(
+                        call->getArgOperand(0)->stripPointerCasts()));
+            }
+            return calls;
+        }
     }    // namespace
 
     llvm::PreservedAnalyses fold_task_time_queries::run(
         llvm::Module& m, llvm::ModuleAnalysisManager& mam)
     {
-        llvm::Function* const query = m.getFunction(task_time_query_name);
-        if (query == nullptr)
-        {
-            return llvm::PreservedAnalyses::all();
-        }
-
         auto& fam = mam.getResult<llvm::FunctionAnalysisManagerModuleProxy>(m)
                         .getManager();
 
-        // all estimates first: replacing a query changes the function that
-        // contains it, which may itself be estimated (a task that runs an
-        // algorithm on an inferred task)
+        // All answers first: replacing a query changes the function that
+        // contains it, which may itself be asked about (a task that runs an
+        // algorithm on another task).
         task_time_estimator estimator(fam);
         llvm::SmallVector<folded_query, 16> queries;
-        for (llvm::User* user : query->users())
+        for (auto const& [call, probe] :
+            calls_of(m.getFunction(task_time_query_name)))
         {
-            auto* const call = llvm::dyn_cast<llvm::CallBase>(user);
-            if (call == nullptr || call->getCalledOperand() != query ||
-                call->arg_size() != 1)
-            {
-                continue;
-            }
-
-            auto* const probe = llvm::dyn_cast<llvm::Function>(
-                call->getArgOperand(0)->stripPointerCasts());
             task_time_estimate time = probe != nullptr ?
                 estimator.estimate(*probe) :
                 task_time_estimate{
@@ -282,17 +356,28 @@ namespace hpx::llvm_plugins {
             queries.push_back({call, probe, std::move(time)});
         }
 
-        if (queries.empty())
+        suspension_analysis suspensions(fam);
+        llvm::SmallVector<folded_stack_query, 16> stack_queries;
+        for (auto const& [call, probe] :
+            calls_of(m.getFunction(never_suspends_query_name)))
+        {
+            suspension_result suspension = probe != nullptr ?
+                suspensions.check(*probe) :
+                suspension_result{"is not known at compile time", nullptr};
+            stack_queries.push_back({call, probe, std::move(suspension)});
+        }
+
+        if (queries.empty() && stack_queries.empty())
         {
             return llvm::PreservedAnalyses::all();
         }
 
+        // one remark for each probe and query: an algorithm reads the size
+        // of its function in several places
         llvm::SmallSetVector<llvm::Function*, 16> probes;
         for (folded_query const& q : queries)
         {
             std::int64_t const ps = to_picoseconds(q.time);
-            // one remark for each probe: an algorithm reads the size of its
-            // function in several places
             if (q.probe == nullptr || !probes.contains(q.probe))
             {
                 emit_remark(q, ps);
@@ -300,6 +385,22 @@ namespace hpx::llvm_plugins {
             fam.invalidate(
                 *q.call->getFunction(), llvm::PreservedAnalyses::none());
             replace_call(q.call, ps);
+            if (q.probe != nullptr)
+            {
+                probes.insert(q.probe);
+            }
+        }
+
+        llvm::SmallPtrSet<llvm::Function*, 16> stack_probes;
+        for (folded_stack_query const& q : stack_queries)
+        {
+            if (q.probe == nullptr || stack_probes.insert(q.probe).second)
+            {
+                emit_stack_remark(q);
+            }
+            fam.invalidate(
+                *q.call->getFunction(), llvm::PreservedAnalyses::none());
+            replace_call(q.call, q.suspension.never_suspends() ? 1 : 0);
             if (q.probe != nullptr)
             {
                 probes.insert(q.probe);

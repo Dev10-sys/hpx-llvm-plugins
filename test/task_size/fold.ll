@@ -34,6 +34,10 @@ define weak i64 @hpx_task_time_ps_v1(ptr %probe) {
   ret i64 0
 }
 
+define weak i32 @hpx_task_never_suspends_v1(ptr %probe) {
+  ret i32 0
+}
+
 ; CHECK-NOT: define {{.*}}@probe_extern(
 
 define linkonce_odr i32 @probe_add(i32 %a, i32 %b) {
@@ -70,6 +74,23 @@ define i64 @known() {
 define i64 @unknown() {
   %t = call i64 @hpx_task_time_ps_v1(ptr @probe_extern)
   ret i64 %t
+}
+
+; A probe both queries ask about, removed once both are answered: one that
+; calls nothing never suspends, one that calls a function that isn't defined
+; may.
+; CHECK-LABEL: define i32 @never_suspends(
+; CHECK-NEXT: ret i32 1
+define i32 @never_suspends() {
+  %r = call i32 @hpx_task_never_suspends_v1(ptr @probe_add)
+  ret i32 %r
+}
+
+; CHECK-LABEL: define i32 @may_suspend(
+; CHECK-NEXT: ret i32 0
+define i32 @may_suspend() {
+  %r = call i32 @hpx_task_never_suspends_v1(ptr @probe_extern)
+  ret i32 %r
 }
 
 ; A probe that is not known at compile time has no estimate.

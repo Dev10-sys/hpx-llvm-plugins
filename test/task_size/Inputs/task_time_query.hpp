@@ -4,8 +4,8 @@
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-// The query of hpx/compiler/inferred_task.hpp without HPX, for the tests of
-// the plugin alone: the same weak query, the same probe.
+// The queries of HPX without HPX, for the tests of the plugin alone: the same
+// weak queries, the same probe.
 
 #pragma once
 
@@ -15,6 +15,12 @@
 #include <utility>
 
 extern "C" __attribute__((weak)) std::int64_t hpx_task_time_ps_v1(
+    void (*)()) noexcept
+{
+    return 0;
+}
+
+extern "C" __attribute__((weak)) int hpx_task_never_suspends_v1(
     void (*)()) noexcept
 {
     return 0;
@@ -36,6 +42,14 @@ std::int64_t task_time_of(F& f)
 {
     return hpx_task_time_ps_v1(reinterpret_cast<void (*)()>(
         &hpx::compiler::detail::task_time_probe<F&, Args...>));
+}
+
+// Whether a call of f with arguments of the types Args never suspends.
+template <typename... Args, typename F>
+bool never_suspends(F& f)
+{
+    return hpx_task_never_suspends_v1(reinterpret_cast<void (*)()>(
+               &hpx::compiler::detail::task_time_probe<F&, Args...>)) != 0;
 }
 
 inline int failures = 0;

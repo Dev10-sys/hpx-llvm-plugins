@@ -23,6 +23,7 @@
 // RUN: %llvm-dis %t.full.bc -o - | FileCheck %s
 
 // CHECK-NOT: call {{.*}}@hpx_task_time_ps_v1(
+// CHECK-NOT: call {{.*}}@hpx_task_never_suspends_v1(
 // CHECK-NOT: define {{.*}}task_time_probe
 // CHECK: define {{.*}}@hpx_task_time_ps_v1(
 
@@ -32,6 +33,7 @@
 // RUN:   %s -o %t.o0 && %t.o0 | FileCheck --check-prefix=RUN-O0 %s
 // RUN-O0: scale: known
 // RUN-O0: loop: unknown
+// RUN-O0: scale never suspends: yes
 
 #include "task_time_query.hpp"
 
@@ -46,5 +48,7 @@ int main()
         "scale: %s\n", task_time_of<double&>(scale) > 0 ? "known" : "unknown");
     std::printf(
         "loop: %s\n", task_time_of<double*>(loop) > 0 ? "known" : "unknown");
+    std::printf("scale never suspends: %s\n",
+        never_suspends<double&>(scale) ? "yes" : "no");
     return 0;
 }
