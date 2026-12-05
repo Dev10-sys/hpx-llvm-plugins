@@ -65,6 +65,65 @@ Some details:
 - The query is `noexcept`, but a caller compiled with exceptions enabled may
   still `invoke` it. Such an `invoke` is replaced by a call.
 
+## Asking from HPX
+
+A wrapper is needed only because HPX does not ask. The branch
+`compiler-task-times` of [Dev10-sys/hpx](https://github.com/Dev10-sys/hpx)
+proposes that HPX asks itself, in a new header
+`hpx/thread_support/compiler_annotations.hpp`, when the program defines
+`HPX_COMPILER_ANNOTATIONS` and is compiled by Clang:
+
+- The header defines the weak queries and the probe, the same as
+  `inferred_task.hpp` does, which then leaves the query to HPX.
+- `hpx::traits::detail::with_compiler_task_time<F, Args...>(given)` returns
+  the size and time given by the traits, or, if there is neither, the
+  estimate. It is used where HPX reads them together: the size of a call for
+  the algorithms (`task_size_of_call`), the size a loop is chunked by
+  (`with_task_size_of`), and the hint of a thread (`set_task_size`, used by
+  `hpx::post` and `hpx::async`). The algorithms give the types of the
+  elements, so generic functions are estimated as well. An element passed
+  through a projection has no such type, and is not used to ask.
+- Without the types of the arguments, a function is asked about with the
+  parameters of its only call operator. An overloaded or generic call
+  operator is never instantiated for that.
+- The builtin operations (`std::plus<>`, ...) are left out, as in
+  `inferred_task`.
+- Without the macro, or with another compiler, the code is the same as
+  before.
+
+HPX's unit tests `task_sizes_compiler` and `stack_size_compiler` replace the
+plugin by a strong definition of the query in another translation unit, which
+the linker takes over the weak one, so that HPX's CI checks the code without
+the plugin.
+
+## Stack sizes
+
+A thread without a stack (`thread_stacksize::nostack`) runs on the stack of
+the worker that runs it, and must not suspend: HPX runs it as a stackless
+coroutine, whose attempt to suspend is an error. Where the task size is an
+estimate, the stack size is a promise, so the plugin answers a second query,
+`hpx_task_never_suspends_v1(probe)`, only with what it proves.
+
+An HPX thread suspends only in HPX's code that switches threads, which is in
+the HPX library and not in the module. The pass therefore proves that every
+call on every path of the probe, including the paths that throw and the ones
+that are unlikely, goes to a function of the module that never suspends
+itself, to an intrinsic marked `nocallback` (which calls no code of the
+module), or to a function of the C and C++ libraries that cannot reach HPX:
+the math functions, the allocation functions (`malloc`, the global
+`operator new` and `operator delete`, matched for every type of `size_t`),
+the functions of the C++ ABI that throw and catch exceptions, and the members
+of the standard exception classes. Every other call, a call through a pointer,
+inline assembly, recursion or a function that may be replaced at link time
+makes the answer "may suspend".
+
+In HPX, `set_stack_size(stack_size, f)` gives a function without a stack size
+of its own no stack if the compiler proved that it never suspends and the
+given stack size is the default one. A larger stack was asked for on purpose,
+and `current` is a choice of the caller; both are kept. HPX does not call
+`set_stack_size` when it creates a thread yet; that is step 6 of
+[HPX#8020](https://github.com/TheHPXProject/hpx/issues/8020).
+
 ## Precedence
 
 As requested in [HPX#7837](https://github.com/TheHPXProject/hpx/issues/7837),
@@ -225,17 +284,14 @@ the time is a factor of 1.4 in the number of cores.
 
 ## Open issues
 
-- **Generic functions only get a task size.** `get_task_time<F>` has no
-  argument types, so the wrapper can only estimate the execution time of a
-  function with a single, non-template call operator. A generic lambda gets a
-  task size through `get_task_size_for<F, Args...>`, and
-  `task_size_chunk_size` uses the duration of that task size. A
-  `get_task_time_for<F, Args...>` in HPX would solve this.
-- **Only wrapped functions are estimated.** Estimating every function passed
-  to an algorithm requires HPX to query the estimate itself, for example in
-  the primary templates of the traits, enabled by a macro that is defined
-  when the plugin is used. This is a change to HPX and needs to be discussed
-  with its maintainers.
+- **The change to HPX is a proposal.** Without it, only wrapped functions are
+  estimated, and generic lambdas only get a task size, since
+  `get_task_time<F>` has no argument types. Where HPX asks, the macro, the
+  names and the places it asks at need to be agreed with its maintainers.
+- **Arguments of a thread.** `set_task_size(hint, f)` doesn't get the types
+  of the arguments `hpx::post(f, x)` passes, so `f` is asked about with the
+  parameters of its only call operator, and a generic or overloaded `f` is
+  not asked about. Passing the types there would cover it.
 - **Memory.** The estimate assumes that loads and stores hit the L1 cache,
   other than gathers and scatters, which get no estimate. HPX computes the
   execution time of its builtin operations from the bytes they access and the
@@ -243,12 +299,11 @@ the time is a factor of 1.4 in the number of cores.
   (`get_task_bytes`). The plugin could report the bytes a call reads and
   writes as well, but combining them with the compute time in the way
   `task_size_and_time::factor` expects needs a separate design.
-- **Stack sizes.** That a function never suspends, including everything it
-  calls, can be proven by the compiler, and it is the condition for
-  `hpx::no_stack` ([HPX#8020](https://github.com/TheHPXProject/hpx/issues/8020)).
-  This needs the same analysis and a list of the HPX functions that may
-  suspend. Unlike a wrong task size, a wrong answer here crashes the program,
-  so every unknown call has to be treated as possibly suspending.
+- **Stack sizes.** The proof is deliberately narrow: any call into code
+  outside the module, a lock of the C library or a print among them, makes a
+  function "may suspend". A list of the functions of HPX and of the C
+  library that cannot suspend an HPX thread would prove more, but each entry
+  is a promise that HPX has to keep.
 - **Other targets.** The plugin itself does not depend on the target, and
   the CI runs its tests on x86-64 and AArch64 Linux, on macOS on Apple
   silicon and on Windows. The tests build for x86-64 wherever the host can

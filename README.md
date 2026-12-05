@@ -15,21 +15,55 @@ WARNING: This is work in progress. The interfaces may change without notice.
 
 ## What?
 
-Currently there is one plugin, `hpx_task_size`. It estimates the execution
-time of a function from its optimized LLVM IR and provides the estimate to
-HPX through the task size traits (`hpx::traits::get_task_size`,
-`hpx::traits::get_task_size_for` and `hpx::traits::get_task_time`).
+Currently there is one plugin, `hpx_task_size`. From the optimized LLVM IR of
+a function it
+
+- estimates the execution time of a call, and provides the estimate to HPX
+  as a task size and a time, and
+- proves that a call never suspends the HPX thread that runs it, so that the
+  thread needs no stack of its own (`thread_stacksize::nostack`).
 
 This is the information a user can otherwise give by hand with
-`hpx::nano_task(f)`, `hpx::with_task_size<hpx::task_size::medium>(f)` or
-`hpx::timed_task(f, 250ps)`. The scheduler and `task_size_chunk_size` use it
-to decide on how many cores a parallel algorithm runs and how the work is
-split into chunks.
+`hpx::nano_task(f)`, `hpx::with_task_size<hpx::task_size::medium>(f)`,
+`hpx::timed_task(f, 250ps)` or `hpx::no_stack(f)`. The scheduler and
+`task_size_chunk_size` use the size and the time to decide on how many cores
+a parallel algorithm runs and how the work is split into chunks.
 
 ## How?
 
-Wrap the function that is passed to the algorithm with
-`hpx::compiler::inferred_task`:
+There are two ways to get the plugin's answers to HPX.
+
+### With an HPX that asks the compiler
+
+An HPX with the change in the branch `compiler-task-times` of
+[Dev10-sys/hpx](https://github.com/Dev10-sys/hpx/tree/compiler-task-times)
+(proposed for HPX, not merged yet) asks the compiler itself when the program
+defines `HPX_COMPILER_ANNOTATIONS`. Every function that HPX's algorithms,
+`hpx::post` and `hpx::async` run without a size or a time of its own gets the
+estimate, generic lambdas included, since the algorithms pass the types of
+the elements:
+
+```cpp
+hpx::for_each(policy, v.begin(), v.end(),
+    [](double& x) { x = std::sin(x) * 2.0; });
+```
+
+```
+clang++ -std=c++20 -O2 -DHPX_COMPILER_ANNOTATIONS \
+    -fpass-plugin=<build_dir>/lib/hpx_task_size.so app.cpp ...
+```
+
+The CMake target `HPXLLVMPlugins::task_size` (see below) adds both flags.
+`hpx::threads::detail::set_stack_size` also gives a function that the plugin
+proves never to suspend no stack, where the default stack would be used.
+HPX does not read the stack size of a function when it creates a thread yet
+(step 6 of [HPX#8020](https://github.com/TheHPXProject/hpx/issues/8020)), so
+this takes effect once it does.
+
+### With inferred_task
+
+With any HPX that has the task size traits, wrap the function that is passed
+to the algorithm with `hpx::compiler::inferred_task`:
 
 ```cpp
 #include <hpx/algorithm.hpp>
@@ -96,6 +130,25 @@ No estimate is computed, and the task size stays unknown, if the function
 A plain function pointer, `inferred_task(&f)`, is called through the pointer
 and has no estimate, while `inferred_task([](double& x) { f(x); })` has one.
 
+### How a function is proven never to suspend
+
+An HPX thread suspends only in the code of the HPX library that switches
+threads, which the translation unit does not contain. A call of a function
+never suspends if every path it can take, the ones that throw included,
+calls only
+
+- functions defined in the translation unit that never suspend themselves,
+- intrinsics that call no other code (`llvm.memcpy`, `llvm.sqrt`, ...), and
+- functions of the C and C++ runtime libraries that cannot reach HPX: the
+  math functions, `malloc`, `free`, the global `operator new` and
+  `operator delete`, and the functions that throw and catch exceptions.
+
+Any other call, a call through a pointer, inline assembly or recursion makes
+the answer "may suspend", whether the function would suspend or not: a lock
+of the C library (`std::mutex`) blocks the core but does not suspend the HPX
+thread, and is still not proven. A thread without a stack that suspends ends
+the program, so unlike the estimate, the answer is a guarantee.
+
 ### Optimization remarks
 
 The plugin reports every estimate, and the reason why a function has no
@@ -111,6 +164,8 @@ app.cpp:20:1: remark: a call of hpx_main()::$_0&, double& runs for about
 app.cpp:23:1: remark: no run time estimate for a call of hpx_main()::$_1&,
   double&: it calls update(double&), whose code is not visible here
   (app.cpp:23:39) [-Rpass-missed=hpx-task-size]
+app.cpp:31:1: remark: a call of hpx_main()::$_2& never suspends, it needs
+  no stack (nostack) [-Rpass-analysis=hpx-task-size]
 ```
 
 (Each remark is printed on a single line, they are wrapped here.)
@@ -303,19 +358,23 @@ target_link_libraries(app PRIVATE HPX::hpx HPXLLVMPlugins::task_size)
 ```
 
 and `-DCMAKE_PREFIX_PATH=<prefix>`. The target `HPXLLVMPlugins::task_size`
-adds the include directory, and `-fpass-plugin` if the C++ compiler is the
-Clang of the LLVM version the plugin was built with. With any other compiler
-it prints a warning and adds only the include directory, so that
-`inferred_task(f)` behaves like `f`.
+adds the include directory, and `-fpass-plugin` and `HPX_COMPILER_ANNOTATIONS`
+if the C++ compiler is the Clang of the LLVM version the plugin was built
+with. With any other compiler it prints a warning and adds only the include
+directory, so that `inferred_task(f)` behaves like `f`.
 
 ## Known issues and limitations
 
-- Only functions wrapped with `inferred_task` are estimated. Estimating every
-  function passed to an algorithm would require HPX to query the estimate
-  itself.
-- `hpx::traits::get_task_time<F>` has no argument types, so an execution time
-  can only be estimated for functions with a single, non-template call
-  operator. Generic lambdas only get a task size.
+- Without the change to HPX described above, only functions wrapped with
+  `inferred_task` are estimated, and `hpx::traits::get_task_time<F>` has no
+  argument types: an execution time can only be estimated for functions with
+  a single, non-template call operator, and generic lambdas only get a task
+  size.
+- `hpx::post` and `hpx::async` ask about the function they are given with the
+  parameters of its only call operator: a generic or overloaded function
+  gets no estimate there, since HPX doesn't pass the types of the arguments
+  (`hpx::post(f, x)`). HPX does not read the stack size of a function yet
+  (see above).
 - The estimate assumes that loads and stores hit the L1 cache, other than
   those at addresses computed from loaded data.
 - A good estimate does not always make a loop faster: how many cores a loop
