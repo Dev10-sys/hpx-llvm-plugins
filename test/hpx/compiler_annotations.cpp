@@ -4,10 +4,11 @@
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-// The estimates of the plugin without inferred_task. Built with the plugin
-// and HPX_COMPILER_TASK_TIMES against an HPX that asks the compiler itself,
-// the functions HPX runs without a size or a time get the plugin's estimate,
-// generic ones included. Sizes and times given by the user win, and
+// The answers of the plugin without inferred_task. Built with the plugin and
+// HPX_COMPILER_ANNOTATIONS against an HPX that asks the compiler itself, the
+// functions HPX runs without a size or a time get the plugin's estimate,
+// generic ones included, and the ones the plugin proves never to suspend no
+// stack. Sizes, times and stack sizes given by the user win, and
 // inferred_task works in the same program.
 
 #include <hpx/algorithm.hpp>
@@ -73,8 +74,9 @@ namespace {
             for (int i = 0; i < n; ++i)
                 x[i] += 1.0;
         };
-        HPX_TEST_EQ(
-            pd::task_size_of_call<double*, int>(loop_n).time.count(), 0);
+        hpx::threads::task_size_and_time const loop_call =
+            pd::task_size_of_call<double*, int>(loop_n);
+        HPX_TEST_EQ(loop_call.time.count(), 0);
     }
 
     void sizes_and_times_of_the_user_win()
@@ -95,6 +97,29 @@ namespace {
             pd::task_size_of_call<double, double>(std::plus<>());
         HPX_TEST(plus.size == task_size::nano);
         HPX_TEST_EQ(plus.time.count(), 0);
+    }
+
+    void stack_sizes()
+    {
+        using hpx::threads::thread_stacksize;
+
+        // proven never to suspend: no stack instead of the default one
+        thread_stacksize stack_size = thread_stacksize::default_;
+        hpx::threads::detail::set_stack_size(stack_size, [] { return 6 * 7; });
+        HPX_TEST(stack_size == thread_stacksize::nostack);
+
+        // a call the compiler can't see may suspend
+        double x = 1.0;
+        stack_size = thread_stacksize::default_;
+        hpx::threads::detail::set_stack_size(
+            stack_size, [&x] { opaque_update(x); });
+        HPX_TEST(stack_size == thread_stacksize::default_);
+
+        // a stack size of the user wins
+        stack_size = thread_stacksize::default_;
+        hpx::threads::detail::set_stack_size(
+            stack_size, hpx::threads::large_stack([] { return 6 * 7; }));
+        HPX_TEST(stack_size == thread_stacksize::large);
     }
 
     void inferred_task_still_works()
@@ -130,6 +155,7 @@ namespace {
         functions_are_estimated();
         what_the_compiler_cant_see_stays_unknown();
         sizes_and_times_of_the_user_win();
+        stack_sizes();
         inferred_task_still_works();
         algorithms_run_the_function();
         return hpx::local::finalize();

@@ -17,7 +17,7 @@
 /// inferred_task(nano_task(f)) is a nano task whatever the compiler thinks.
 ///
 /// An HPX that asks the compiler itself (compiled with
-/// HPX_COMPILER_TASK_TIMES, which the CMake target HPXLLVMPlugins::task_size
+/// HPX_COMPILER_ANNOTATIONS, which the CMake target HPXLLVMPlugins::task_size
 /// defines) estimates the functions it runs without the wrapper. The wrapper
 /// is for an HPX that doesn't, and it works with both.
 
@@ -43,9 +43,9 @@
 // in picoseconds, 0 if there is no estimate. This definition is what runs if
 // the plugin is not loaded. It is weak so that the optimizer can't look into
 // it and fold the calls to 0 before the plugin gets to see them. An HPX that
-// queries the compiler itself (HPX_COMPILER_TASK_TIMES) defines it already.
+// queries the compiler itself (HPX_COMPILER_ANNOTATIONS) defines it already.
 #if defined(HPX_COMPILER_HAVE_TASK_TIME_QUERIES) &&                            \
-    !defined(HPX_HAVE_COMPILER_TASK_TIMES)
+    !defined(HPX_HAVE_COMPILER_ANNOTATIONS)
 extern "C" __attribute__((weak)) std::int64_t hpx_task_time_ps_v1(
     void (*)()) noexcept
 {

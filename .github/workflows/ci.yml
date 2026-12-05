@@ -151,9 +151,10 @@ jobs:
           export UBSAN_OPTIONS=print_stacktrace=1
           ctest --test-dir build --output-on-failure
 
-  # HPX's own tests of the task sizes, built with warnings as errors: with
-  # Clang, which asks the compiler for run times (HPX_COMPILER_TASK_TIMES), and
-  # with GCC, which doesn't.
+  # HPX's own tests of the task sizes: with Clang, which asks the compiler for
+  # run times (HPX_COMPILER_ANNOTATIONS), and with GCC, which doesn't. Not with
+  # warnings as errors: HPX master has a warning of Clang 23 in a release build
+  # (main_thread_ok in fork_join_executor.hpp).
   hpx-tests:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
@@ -184,11 +185,14 @@ jobs:
           cmake -S src -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DHPX_WITH_DISTRIBUTED_RUNTIME=OFF -DHPX_WITH_NETWORKING=OFF \
             -DHPX_WITH_EXAMPLES=OFF -DHPX_WITH_TESTS=ON \
-            -DHPX_WITH_MALLOC=system -DHPX_WITH_FETCH_ASIO=ON \
-            -DHPX_WITH_COMPILER_WARNINGS_AS_ERRORS=ON
+            -DHPX_WITH_TESTS_HEADERS=ON \
+            -DHPX_WITH_MALLOC=system -DHPX_WITH_FETCH_ASIO=ON
+          # each header of thread_support compiles on its own
+          cmake --build build --target tests.headers.modules.thread_support
           tests="task_sizes_compiler task_sizes_timed task_sizes_multi_call
             task_sizes_no_function task_sizes_predicates sized_function
-            timed_function task_size_hint"
+            timed_function task_size_hint stack_size_compiler
+            stack_sized_function with_annotations"
           cmake --build build --target $(printf '%s_test ' $tests)
           ctest --test-dir build --output-on-failure \
             -R "\.($(echo $tests | tr ' ' '|'))$"
