@@ -10,7 +10,8 @@ import subprocess
 import lit.formats
 
 config.name = "hpx-llvm-plugins"
-config.test_format = lit.formats.ShTest(execute_external=False)
+# lit's own shell, the only one there is since LLVM 24
+config.test_format = lit.formats.ShTest()
 config.suffixes = [".ll", ".cpp"]
 config.excludes = ["Inputs", "hpx", "package"]
 config.test_source_root = os.path.dirname(__file__)
