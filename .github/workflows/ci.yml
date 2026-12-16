@@ -17,7 +17,7 @@ on:
         default: https://github.com/Dev10-sys/hpx.git
       hpx_branch:
         description: The branch of the HPX to test with
-        default: compiler-task-times
+        default: compiler-annotations
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}-${{ inputs.hpx_branch }}
@@ -27,7 +27,7 @@ concurrency:
 # that the plugin needs while it is under review
 env:
   HPX_REPOSITORY: ${{ inputs.hpx_repository || 'https://github.com/Dev10-sys/hpx.git' }}
-  HPX_BRANCH: ${{ inputs.hpx_branch || 'compiler-task-times' }}
+  HPX_BRANCH: ${{ inputs.hpx_branch || 'compiler-annotations' }}
 
 jobs:
   format:

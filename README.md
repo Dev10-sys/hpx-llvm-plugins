@@ -35,8 +35,8 @@ There are two ways to get the plugin's answers to HPX.
 
 ### With an HPX that asks the compiler
 
-An HPX with the change in the branch `compiler-task-times` of
-[Dev10-sys/hpx](https://github.com/Dev10-sys/hpx/tree/compiler-task-times)
+An HPX with the change in the branch `compiler-annotations` of
+[Dev10-sys/hpx](https://github.com/Dev10-sys/hpx/tree/compiler-annotations)
 (proposed for HPX, not merged yet) asks the compiler itself when the program
 defines `HPX_COMPILER_ANNOTATIONS`. Every function that HPX's algorithms,
 `hpx::post` and `hpx::async` run without a size or a time of its own gets the

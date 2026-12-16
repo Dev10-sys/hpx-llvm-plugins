@@ -68,7 +68,7 @@ Some details:
 ## Asking from HPX
 
 A wrapper is needed only because HPX does not ask. The branch
-`compiler-task-times` of [Dev10-sys/hpx](https://github.com/Dev10-sys/hpx)
+`compiler-annotations` of [Dev10-sys/hpx](https://github.com/Dev10-sys/hpx)
 proposes that HPX asks itself, in a new header
 `hpx/thread_support/compiler_annotations.hpp`, when the program defines
 `HPX_COMPILER_ANNOTATIONS` and is compiled by Clang:
