@@ -192,6 +192,22 @@ namespace hpx::llvm_plugins {
             }
             return math_function_cycles(tli.getName(lib_func)).has_value();
         }
+
+        // A call that allocates or frees memory (malloc, free, ...). LLVM 24
+        // knows these by their allockind attribute only, which LLVM adds to
+        // the library functions it knows.
+        bool is_allocation_call(
+            llvm::CallBase const& call, llvm::TargetLibraryInfo const& tli)
+        {
+#if LLVM_VERSION_MAJOR >= 24
+            (void) tli;
+            return llvm::isAllocationFn(&call) ||
+                llvm::getFreedOperand(&call) != nullptr;
+#else
+            return llvm::isAllocationFn(&call, &tli) ||
+                llvm::getFreedOperand(&call, &tli) != nullptr;
+#endif
+        }
     }    // namespace
 
     suspension_result suspension_analysis::check(llvm::Function& f)
@@ -247,8 +263,7 @@ namespace hpx::llvm_plugins {
         {
             if (is_runtime_function(callee->getName()) ||
                 is_global_allocation_function(callee->getName()) ||
-                llvm::isAllocationFn(&call, &tli) ||
-                llvm::getFreedOperand(&call, &tli) != nullptr ||
+                is_allocation_call(call, tli) ||
                 is_math_function(tli, *callee) ||
                 is_standard_library_exception_code(*callee))
             {
