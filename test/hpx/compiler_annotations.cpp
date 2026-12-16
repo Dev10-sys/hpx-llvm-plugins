@@ -30,6 +30,7 @@
 #include <functional>
 #include <mutex>
 #include <numeric>
+#include <type_traits>
 #include <vector>
 
 void opaque_update(double& x);
@@ -62,6 +63,17 @@ namespace {
             [] {}, [](double& x) { x = 2.0 * x + 1.0; });
         HPX_TEST_LT(0,
             hpx::traits::get_task_time<decltype(sized)>::call(sized).count());
+
+        // what for_loop gives its partitioner for a body that indexes
+        // memory with the loop variable
+        std::vector<double> data(8, 1.0);
+        auto const iterations = hpx::parallel::detail::make_part_iterations<
+            hpx::execution::parallel_policy, std::size_t>(
+            [&data](std::size_t i) { data[i] = 2.0 * data[i] + 1.0; });
+        HPX_TEST_LT(0,
+            hpx::traits::get_task_time<
+                std::decay_t<decltype(iterations)>>::call(iterations)
+                .count());
 
         // what hpx::post stores in the hint of the thread
         hpx::threads::thread_schedule_hint hint;

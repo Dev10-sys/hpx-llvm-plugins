@@ -117,6 +117,14 @@ namespace hpx::llvm_plugins {
             return name;
         }
 
+        // Whether the queried function (see probed_function) is a type of
+        // HPX, such as the task HPX creates for the chunks of a loop. Its
+        // user can't act on a missing answer, so it gets no remark for one.
+        bool is_library_task(llvm::StringRef const what)
+        {
+            return what.starts_with("hpx::");
+        }
+
         // Whether sp is a function of HPX or of the standard library: by its
         // namespace, or, as the debug info of -gline-tables-only has no
         // namespaces, by the directory of its header.
@@ -245,6 +253,10 @@ namespace hpx::llvm_plugins {
             std::string const what = probed_function(*query.probe);
             if (ps == 0)
             {
+                if (is_library_task(what))
+                {
+                    return;
+                }
                 remarks.emit([&] {
                     llvm::OptimizationRemarkMissed remark(
                         DEBUG_TYPE, "NoEstimate", location, region);
@@ -306,6 +318,10 @@ namespace hpx::llvm_plugins {
                         << "a call of " << llvm::ore::NV("Function", what)
                         << " never suspends, it needs no stack (nostack)";
                 });
+                return;
+            }
+            if (is_library_task(what))
+            {
                 return;
             }
 

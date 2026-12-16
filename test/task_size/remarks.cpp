@@ -16,6 +16,11 @@
 // HEADER-NOT: task_time_query.hpp:{{[0-9]+}}:{{[0-9]+}}: remark
 // HEADER-NOT: include/c++/{{.*}}: remark
 
+// Functions of HPX itself, such as the tasks it creates for the chunks of a
+// loop, get no remark for a missing estimate, which their users can't act on:
+// RUN: FileCheck --check-prefix=INTERNAL %s < %t.remarks
+// INTERNAL-NOT: hpx::internal_task
+
 // The same with the debug info of -gline-tables-only, which has no
 // namespaces to tell the code of the standard library by:
 // RUN: %clangxx --target=%target -std=c++20 -O2 -gline-tables-only \
@@ -55,7 +60,22 @@ inline int escape_time(double c)
     return 0;
 }
 
-std::int64_t estimates[11];
+namespace hpx {
+
+    struct internal_task
+    {
+        double* x;
+        int n;
+
+        void operator()() const
+        {
+            for (int i = 0; i < n; ++i)
+                x[i] += 1.0;
+        }
+    };
+}    // namespace hpx
+
+std::int64_t estimates[12];
 double* values;
 
 void query()
@@ -120,4 +140,7 @@ void query()
             a.fetch_add(1);
     };
     estimates[10] = task_time_of<std::atomic<int>&>(forever);
+
+    hpx::internal_task internal{values, 16};
+    estimates[11] = task_time_of<>(internal);
 }

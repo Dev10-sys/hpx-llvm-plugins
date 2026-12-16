@@ -158,7 +158,9 @@ global `operator new` by one that waits for HPX threads must not use it.
 ### Optimization remarks
 
 The plugin reports every estimate, and the reason why a function has no
-estimate, as optimization remarks:
+estimate, as optimization remarks. The functions of HPX itself, such as the
+tasks it creates for the chunks of a loop, get no remark for a missing
+estimate.
 
 ```
 clang++ ... -g -Rpass-analysis=hpx-task-size -Rpass-missed=hpx-task-size
