@@ -212,7 +212,9 @@ high than too low, which is intentional (see [docs/design.md](docs/design.md)).
 `hpx::timed_task(body, t)` (timed), where `t` is the time of a call measured
 on one core before. Each loop runs many times in the same process. The table
 shows the median time of a loop with 8 threads, on the machine above, from
-one run:
+one run, with HPX master of 2026-11-29 (921a8b4180). Since 2026-12-12 `par`
+chunks by task size itself and runs on the suspending fork-join executor, so
+the `par` column shows what `par` did before:
 
 | Body | n | Call | Estimate | par | inferred | timed |
 |---|---:|---:|---:|---:|---:|---:|
@@ -242,6 +244,30 @@ one run:
   slower than with `par`.
 - For 10^6 elements, the times varied more between runs than between `par`,
   inferred and timed.
+
+### With the HPX that asks the compiler
+
+A step of a heat equation, a `for_loop` over a three point stencil and a
+`transform` that copies the result back, both with generic lambdas and plain
+`par`, was built against the branch `compiler-annotations` (HPX master of
+2026-12-15), once with `HPXLLVMPlugins::task_size` and once without. The
+table shows the median time of a step with 4 threads, from three interleaved
+runs on the machine above (WSL 1):
+
+| n | With the plugin | Without |
+|---:|---:|---:|
+| 1000 | 3.5 to 4.1 us | 4.2 to 4.7 us |
+| 10000 | 10.4 to 11.4 us | 6.1 to 8.0 us |
+| 100000 | 44.6 to 58.4 us | 44.0 to 57.3 us |
+
+The results are the same with and without the plugin. The stencil is
+estimated at 6.0 ns a call and the copy at 0.33 ns. Those are the times of
+calls that are not vectorized (see [docs/design.md](docs/design.md)). The
+steps of 100000 elements with the plugin, which run on all 4 cores, take 1.8
+to 2.3 ns per element and core for both loops together, so the estimate is
+about 3 times too high. At 10000
+elements, `par` gets the 60 us of work the estimate gives, and the step is
+slower than without it.
 
 ## Tests with applications
 
