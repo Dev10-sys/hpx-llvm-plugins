@@ -20,6 +20,7 @@
 // loop, get no remark for a missing estimate, which their users can't act on:
 // RUN: FileCheck --check-prefix=INTERNAL %s < %t.remarks
 // INTERNAL-NOT: hpx::internal_task
+// INTERNAL-NOT: hpx::run_region
 
 // The same with the debug info of -gline-tables-only, which has no
 // namespaces to tell the code of the standard library by:
@@ -73,10 +74,40 @@ namespace hpx {
                 x[i] += 1.0;
         }
     };
+
+    struct handle
+    {
+        int value;
+    };
+
+    // the name of a lambda of a function template starts with the return
+    // type of the function
+    template <typename T>
+    void run_region(T* x, std::int64_t& estimate)
+    {
+        auto chunk = [x](int n) {
+            for (int i = 0; i < n; ++i)
+                x[i] += 1.0;
+        };
+        estimate = task_time_of<int>(chunk);
+    }
 }    // namespace hpx
 
-std::int64_t estimates[12];
+std::int64_t estimates[14];
 double* values;
+
+// a function of the user that returns a type of HPX
+template <typename T>
+hpx::handle user_region(T* x, std::int64_t& estimate)
+{
+    // CHECK-DAG: no run time estimate for a call of hpx::handle user_region<double>({{.*}}: it loops without a known trip count
+    auto chunk = [x](int n) {
+        for (int i = 0; i < n; ++i)
+            x[i] += 1.0;
+    };
+    estimate = task_time_of<int>(chunk);
+    return {0};
+}
 
 void query()
 {
@@ -143,4 +174,7 @@ void query()
 
     hpx::internal_task internal{values, 16};
     estimates[11] = task_time_of<>(internal);
+
+    hpx::run_region(values, estimates[12]);
+    user_region(values, estimates[13]);
 }

@@ -117,12 +117,73 @@ namespace hpx::llvm_plugins {
             return name;
         }
 
-        // Whether the queried function (see probed_function) is a type of
+        // The qualified name of the queried function (see probed_function)
+        // or, for a lambda, of the function it is written in, whose return
+        // type comes first if it is a template: "hpx::f<int>" for
+        // "void hpx::f<int>(int)::'lambda'(int)&, int".
+        llvm::StringRef scope_name(llvm::StringRef const what)
+        {
+            int depth = 0;
+            std::size_t name_begin = 0;
+            for (std::size_t i = 0; i != what.size(); ++i)
+            {
+                switch (what[i])
+                {
+                case '(':
+                    if (depth == 0)
+                    {
+                        constexpr llvm::StringRef anonymous =
+                            "(anonymous namespace)";
+                        if (what.substr(i).starts_with(anonymous))
+                        {
+                            i += anonymous.size() - 1;
+                            break;
+                        }
+                        llvm::StringRef const before = what.take_front(i);
+                        if (!before.ends_with("decltype") &&
+                            !before.ends_with("operator"))
+                        {
+                            // the parameters of the enclosing function
+                            return what.slice(name_begin, i);
+                        }
+                    }
+                    ++depth;
+                    break;
+                case '<':
+                case '[':
+                    ++depth;
+                    break;
+                case ')':
+                case '>':
+                case ']':
+                    --depth;
+                    break;
+                case ' ':
+                    if (depth == 0)
+                    {
+                        name_begin = i + 1;
+                    }
+                    break;
+                case ',':
+                    if (depth == 0)
+                    {
+                        // the end of the function, the arguments follow
+                        return what.take_front(i);
+                    }
+                    break;
+                default:
+                    break;
+                }
+            }
+            return what;
+        }
+
+        // Whether the queried function (see probed_function) belongs to
         // HPX, such as the task HPX creates for the chunks of a loop. Its
         // user can't act on a missing answer, so it gets no remark for one.
         bool is_library_task(llvm::StringRef const what)
         {
-            return what.starts_with("hpx::");
+            return scope_name(what).starts_with("hpx::");
         }
 
         // Whether sp is a function of HPX or of the standard library: by its
