@@ -198,10 +198,14 @@ jobs:
             -DHPX_WITH_MALLOC=system -DHPX_WITH_FETCH_ASIO=ON
           # each header of thread_support compiles on its own
           cmake --build build --target tests.headers.modules.thread_support
-          tests="task_sizes_compiler task_sizes_timed task_sizes_multi_call
-            task_sizes_no_function task_sizes_predicates sized_function
-            timed_function task_size_hint stack_size_compiler
-            stack_sized_function with_annotations"
+          tests="task_sizes_timed task_sizes_multi_call task_sizes_no_function
+            task_sizes_predicates sized_function timed_function
+            task_size_hint stack_sized_function with_annotations"
+          # the tests of the change to HPX, if the HPX tested with has it
+          header=libs/core/thread_support/include/hpx/thread_support
+          if [ -f "src/$header/compiler_annotations.hpp" ]; then
+            tests="$tests task_sizes_compiler stack_size_compiler"
+          fi
           cmake --build build --target $(printf '%s_test ' $tests)
           ctest --test-dir build --output-on-failure \
             -R "\.($(echo $tests | tr ' ' '|'))$"
