@@ -130,6 +130,10 @@ given stack size is the default one. A larger stack was asked for on purpose,
 and `current` is a choice of the caller; both are kept. HPX does not call
 `set_stack_size` when it creates a thread yet; that is step 6 of
 [HPX#8020](https://github.com/TheHPXProject/hpx/issues/8020).
+[HPX#8513](https://github.com/TheHPXProject/hpx/pull/8513) makes `hpx::post`
+call it, and a thread that runs code of its own after the function
+(`hpx::thread`, `run_as_hpx_thread`) call `set_stack_size_keep_stack`, which
+doesn't ask the compiler. The CI also tests the branch with #8513 merged.
 
 ## Precedence
 
@@ -306,6 +310,14 @@ the time is a factor of 1.4 in the number of cores.
   (`get_task_bytes`). The plugin could report the bytes a call reads and
   writes as well, but combining them with the compute time in the way
   `task_size_and_time::factor` expects needs a separate design.
+- **Vectorization.** The estimate is the time of one call that is not
+  vectorized. The compiler may vectorize the loop HPX runs the calls in, and
+  HPX calls a `simd_safe` function with packs of elements. Such a loop then
+  takes less time per element than the estimate: a three point stencil was
+  estimated at 6.0 ns a call, while its loop took about 2 ns per element and
+  core (see the README). Since `par` chunks by task size by default, it
+  splits such a loop as if it did three times the work, and a step of 10000
+  elements ran slower with the estimate than without it.
 - **Stack sizes.** The proof is deliberately narrow: any call into code
   outside the module, a lock of the C library or a print among them, makes a
   function "may suspend". A list of the functions of HPX and of the C

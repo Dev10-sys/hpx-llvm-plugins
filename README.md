@@ -211,63 +211,58 @@ high than too low, which is intentional (see [docs/design.md](docs/design.md)).
 `inferred_task(body)` (inferred), and with the same policy and
 `hpx::timed_task(body, t)` (timed), where `t` is the time of a call measured
 on one core before. Each loop runs many times in the same process. The table
-shows the median time of a loop with 8 threads, on the machine above, from
-one run, with HPX master of 2026-11-29 (921a8b4180). Since 2026-12-12 `par`
-chunks by task size itself and runs on the suspending fork-join executor, so
-the `par` column shows what `par` did before:
+shows the median time of a loop with 8 threads on the machine above, under
+WSL 1, from two runs, with the branch `compiler-annotations` (HPX master of
+2026-12-19, where `par` chunks by task size itself and runs on the suspending
+fork-join executor):
 
 | Body | n | Call | Estimate | par | inferred | timed |
 |---|---:|---:|---:|---:|---:|---:|
-| `2 * x + 1` | 100 | 1.3 ns | 2.0 ns | 7.2 us | 0.2 us | 0.2 us |
-| `2 * x + 1` | 1000 | 0.6 ns | 2.0 ns | 7.6 us | 0.5 us | 0.6 us |
-| `2 * x + 1` | 10000 | 0.5 ns | 2.0 ns | 8.0 us | 3.4 us | 4.2 us |
-| `sin` | 100 | 19.8 ns | 18.0 ns | 7.3 us | 2.0 us | 2.0 us |
-| `sin` | 1000 | 17.2 ns | 18.0 ns | 11.1 us | 18.5 us | 18.2 us |
-| `sin` | 10000 | 18.0 ns | 18.0 ns | 64.2 us | 56.9 us | 54.1 us |
-| Inner loop of 256 | 10 | 471 ns | 3838 ns | 7.0 us | 5.2 us | 4.8 us |
-| Inner loop of 256 | 100 | 463 ns | 3838 ns | 25.2 us | 23.1 us | 31.5 us |
-| 4 random loads | 1000 | 94.3 ns | none | 33.6 us | 29.6 us | 34.2 us |
+| `2 * x + 1` | 100 | 6.0 ns | 2.0 ns | 1.9 us | 0.6 us | 0.6 us |
+| `2 * x + 1` | 1000 | 0.9 ns | 2.0 ns | 2.1 to 2.7 us | 0.7 to 0.8 us | 0.8 us |
+| `2 * x + 1` | 10000 | 0.5 ns | 2.0 ns | 2.7 to 2.9 us | 2.7 to 3.0 us | 2.9 to 3.0 us |
+| `sin` | 100 | 19 ns | 18 ns | 2.0 to 2.1 us | 1.6 to 1.7 us | 1.6 us |
+| `sin` | 1000 | 11 ns | 18 ns | 3.8 to 4.0 us | 3.9 us | 4.0 to 4.1 us |
+| `sin` | 10000 | 10.5 ns | 18 ns | 20.8 to 21.0 us | 18.4 to 20.4 us | 20.4 to 20.5 us |
+| Inner loop of 256 | 10 | 350 ns | 3838 ns | 2.4 us | 2.5 to 2.6 us | 3.1 to 3.3 us |
+| Inner loop of 256 | 100 | 297 ns | 3838 ns | 9.6 to 11.7 us | 9.8 to 11.5 us | 9.9 to 10.0 us |
+| 4 random loads | 1000 | 60 to 65 ns | none | 18.4 to 21.8 us | 15.1 to 16.5 us | 20.8 to 21.0 us |
 
-- Short loops of cheap bodies run on fewer cores or on the calling thread,
-  and are 2.4 to 36 times faster than with `par`, as fast as with the
-  measured time.
-- `sin` over 1000 elements is slower. Its 18 us of work are less than what
-  `task_size_chunk_size` gives a core by default (8 chunks of at least
-  2.5 us), so it runs on one core, with the measured time as well. The
-  defaults can be changed with the configuration entries
-  `hpx.task_size_chunk_size.min_chunk_time_us` and
-  `hpx.task_size_chunk_size.chunks_per_core`.
-- The body with four dependent loads from a table of 128 MiB has no estimate
-  and runs as with `par`. With the estimate the target's costs give (3.7 ns,
-  while a call took 77 to 585 ns), which the plugin computed before it left
-  such bodies without one, the loop over 1000 elements ran 2.0 to 2.4 times
-  slower than with `par`.
-- For 10^6 elements, the times varied more between runs than between `par`,
-  inferred and timed.
+- Loops of 100 and 1000 cheap bodies are about three times faster than with
+  `par`, as fast as with the measured time: `par` chunks by task size, but it
+  has no size for a body that gives none.
+- For `sin` and the inner loop, `par`, inferred and timed are within the
+  differences between the runs.
+- The body with four dependent loads from a table of 128 MiB has no estimate.
+  With the estimate the target's costs give (3.7 ns, while a call took 77 to
+  585 ns), which the plugin computed before it left such bodies without one,
+  the loop over 1000 elements ran 2.0 to 2.4 times slower than with `par`
+  (HPX master of 2026-11-29).
+- For 10^6 elements, and for the inner loop over 10000 elements, the times
+  varied more between runs than between `par`, inferred and timed.
 
 ### With the HPX that asks the compiler
 
 A step of a heat equation, a `for_loop` over a three point stencil and a
 `transform` that copies the result back, both with generic lambdas and plain
 `par`, was built against the branch `compiler-annotations` (HPX master of
-2026-12-15), once with `HPXLLVMPlugins::task_size` and once without. The
+2026-12-19), once with `HPXLLVMPlugins::task_size` and once without. The
 table shows the median time of a step with 4 threads, from three interleaved
-runs on the machine above (WSL 1):
+runs on the machine above under WSL 1:
 
 | n | With the plugin | Without |
 |---:|---:|---:|
-| 1000 | 3.5 to 4.1 us | 4.2 to 4.7 us |
-| 10000 | 10.4 to 11.4 us | 6.1 to 8.0 us |
-| 100000 | 44.6 to 58.4 us | 44.0 to 57.3 us |
+| 1000 | 4.3 to 4.6 us | 3.5 to 4.6 us |
+| 10000 | 9.2 to 12.5 us | 6.9 to 8.4 us |
+| 100000 | 46.9 to 58.5 us | 43.9 to 69.2 us |
 
 The results are the same with and without the plugin. The stencil is
 estimated at 6.0 ns a call and the copy at 0.33 ns. Those are the times of
 calls that are not vectorized (see [docs/design.md](docs/design.md)). The
-steps of 100000 elements with the plugin, which run on all 4 cores, take 1.8
+steps of 100000 elements with the plugin, which run on all 4 cores, take 1.9
 to 2.3 ns per element and core for both loops together, so the estimate is
-about 3 times too high. At 10000
-elements, `par` gets the 60 us of work the estimate gives, and the step is
-slower than without it.
+about three times too high. At 10000 elements, `par` splits the loop for the
+60 us of work the estimate gives, and the step is slower than without it.
 
 ## Tests with applications
 
