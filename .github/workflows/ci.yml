@@ -216,10 +216,12 @@ jobs:
           tests="task_sizes_timed task_sizes_multi_call task_sizes_no_function
             task_sizes_predicates sized_function timed_function
             task_size_hint stack_sized_function with_annotations"
-          # the tests of the change to HPX, if the HPX tested with has it
-          header=libs/core/thread_support/include/hpx/thread_support
-          if [ -f "src/$header/compiler_annotations.hpp" ]; then
-            tests="$tests task_sizes_compiler stack_size_compiler"
+          # the tests of the changes to HPX, if the HPX tested with has them
+          if [ -f src/libs/core/algorithms/tests/unit/task_sizes/task_sizes_compiler.cpp ]; then
+            tests="$tests task_sizes_compiler"
+          fi
+          if [ -f src/libs/core/threading_base/tests/unit/stack_size_compiler.cpp ]; then
+            tests="$tests stack_size_compiler"
           fi
           cmake --build build --target $(printf '%s_test ' $tests)
           ctest --test-dir build --output-on-failure \

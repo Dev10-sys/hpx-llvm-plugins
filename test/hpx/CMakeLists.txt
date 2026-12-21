@@ -46,6 +46,15 @@ check_cxx_source_compiles(
 int main() {}"
   HPX_LLVM_PLUGINS_HPX_ASKS_COMPILER
 )
+# and, from a later change of HPX, for the stack sizes of functions
+check_cxx_source_compiles(
+  "#include <hpx/modules/thread_support.hpp>
+int main() {
+  return static_cast<int>(hpx::traits::detail::with_compiler_stack_size<int>(
+      hpx::threads::thread_stacksize::default_));
+}"
+  HPX_LLVM_PLUGINS_HPX_ASKS_FOR_STACK_SIZES
+)
 unset(CMAKE_REQUIRED_LIBRARIES)
 unset(CMAKE_REQUIRED_DEFINITIONS)
 unset(CMAKE_TRY_COMPILE_TARGET_TYPE)
@@ -59,6 +68,11 @@ if(HPX_LLVM_PLUGINS_HPX_ASKS_COMPILER)
   target_compile_definitions(
     hpx_compiler_annotations PRIVATE HPX_COMPILER_ANNOTATIONS
   )
+  if(HPX_LLVM_PLUGINS_HPX_ASKS_FOR_STACK_SIZES)
+    target_compile_definitions(
+      hpx_compiler_annotations PRIVATE HPX_TEST_STACK_SIZES
+    )
+  endif()
   target_compile_options(
     hpx_compiler_annotations PRIVATE -fpass-plugin=${HPX_TASK_SIZE_PLUGIN}
   )

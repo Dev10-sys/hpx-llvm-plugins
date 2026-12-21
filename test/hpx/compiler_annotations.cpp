@@ -7,7 +7,8 @@
 // The answers of the plugin without inferred_task. Built with the plugin and
 // HPX_COMPILER_ANNOTATIONS against an HPX that asks the compiler itself, the
 // functions HPX runs without a size or a time get the plugin's estimate,
-// generic ones included, and the ones the plugin proves never to suspend no
+// generic ones included, and, if that HPX asks for stack sizes as well
+// (HPX_TEST_STACK_SIZES), the ones the plugin proves never to suspend no
 // stack. Sizes, times and stack sizes given by the user win, and
 // inferred_task works in the same program.
 
@@ -118,6 +119,7 @@ namespace {
         HPX_TEST_EQ(plus.time.count(), 0);
     }
 
+#if defined(HPX_TEST_STACK_SIZES)
     void stack_sizes()
     {
         using hpx::threads::thread_stacksize;
@@ -196,6 +198,7 @@ namespace {
         }
         HPX_TEST_EQ(result.load(), 42);
     }
+#endif
 
     void inferred_task_still_works()
     {
@@ -230,9 +233,11 @@ namespace {
         functions_are_estimated();
         what_the_compiler_cant_see_stays_unknown();
         sizes_and_times_of_the_user_win();
+#if defined(HPX_TEST_STACK_SIZES)
         stack_sizes();
         suspending_functions_keep_their_stack();
         threads_without_a_stack_run();
+#endif
         inferred_task_still_works();
         algorithms_run_the_function();
         return hpx::local::finalize();
