@@ -30,23 +30,30 @@ env:
   HPX_BRANCH: ${{ inputs.hpx_branch || 'compiler-annotations' }}
 
 jobs:
+  # The checks of HPX's check-formatting workflow, with the tools of the same
+  # image
   format:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
+    container: stellargroup/build_env:17
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
-      - name: clang-format 20 (the version HPX checks with)
+        with:
+          persist-credentials: false
+      - name: clang-format
         run: |
-          # an unreachable repository of the runner image, such as
-          # packages.microsoft.com, makes the update fail, but not the install
-          sudo apt-get update -q || true
-          sudo apt-get install -y -q clang-format-20
+          clang-format-20 --version
           find include plugins test bench -name '*.cpp' -o -name '*.hpp' \
             | xargs clang-format-20 --style=file --dry-run --Werror
-      - name: cmake-format, with the configuration of HPX
+      - name: cmake-format
         run: |
-          pipx install cmakelang==0.6.13
+          cmake-format --version
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
           cmake-format --check $(git ls-files '*CMakeLists.txt' '*.cmake' '*.cmake.in')
+      - name: codespell
+        run: |
+          codespell --version
+          codespell
 
   test:
     runs-on: ${{ matrix.os }}
@@ -182,7 +189,7 @@ jobs:
             echo "CC=clang-23" >> "$GITHUB_ENV"
             echo "CXX=clang++-23" >> "$GITHUB_ENV"
           else
-            sudo apt-get update -q || true
+            sudo apt-get update -q
             sudo apt-get install -y -q g++-14
             echo "CC=gcc-14" >> "$GITHUB_ENV"
             echo "CXX=g++-14" >> "$GITHUB_ENV"
