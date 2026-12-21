@@ -40,20 +40,23 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      # the checkout belongs to another user than the container's
+      - name: Let git read the checkout
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - name: clang-format
         run: |
           clang-format-20 --version
-          find include plugins test bench -name '*.cpp' -o -name '*.hpp' \
+          git ls-files '*.cpp' '*.hpp' \
             | xargs clang-format-20 --style=file --dry-run --Werror
       - name: cmake-format
         run: |
           cmake-format --version
-          git config --global --add safe.directory "$GITHUB_WORKSPACE"
           cmake-format --check $(git ls-files '*CMakeLists.txt' '*.cmake' '*.cmake.in')
       - name: codespell
         run: |
           codespell --version
-          codespell
+          git ls-files ':!LICENSE_1_0.txt' ':!LICENSES' \
+            | xargs codespell --ignore-words tools/.codespell_whitelist
 
   test:
     runs-on: ${{ matrix.os }}

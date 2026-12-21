@@ -19,3 +19,10 @@ path = "LICENSE_1_0.txt"
 precedence = "aggregate"
 SPDX-FileCopyrightText = "NONE"
 SPDX-License-Identifier = "BSL-1.0"
+
+# The words codespell accepts, one per line
+[[annotations]]
+path = "tools/.codespell_whitelist"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 Dev10-sys"
+SPDX-License-Identifier = "BSL-1.0"
