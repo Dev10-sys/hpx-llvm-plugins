@@ -119,10 +119,10 @@ namespace hpx::llvm_plugins {
             {
                 return rmw->getPointerOperand();
             }
-            if (auto const* cas =
+            if (auto const* cmpxchg =
                     llvm::dyn_cast<llvm::AtomicCmpXchgInst>(&inst))
             {
-                return cas->getPointerOperand();
+                return cmpxchg->getPointerOperand();
             }
             return llvm::getLoadStorePointerOperand(&inst);
         }
