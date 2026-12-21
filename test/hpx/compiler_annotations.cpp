@@ -147,7 +147,7 @@ namespace {
         HPX_TEST(stack_size == thread_stacksize::nostack);
     }
 
-    // HPX's own ways to suspend a thread are never proven not to
+    // functions that suspend through HPX keep the default stack
     void suspending_functions_keep_their_stack()
     {
         using hpx::threads::thread_stacksize;

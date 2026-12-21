@@ -76,7 +76,6 @@ namespace hpx::llvm_plugins {
             return static_cast<std::int64_t>(ps);
         }
 
-        // the names of task_size, for the remarks
         char const* size_name(std::int64_t const ps)
         {
             if (ps <= 0)
@@ -513,7 +512,7 @@ namespace hpx::llvm_plugins {
             }
         }
 
-        // a probe is never called: once its queries are gone it can go too
+        // a probe is never called, so it is removed with its last query
         for (llvm::Function* probe : probes)
         {
             probe->removeDeadConstantUsers();

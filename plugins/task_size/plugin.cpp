@@ -60,9 +60,9 @@ namespace {
         // In the default pipelines the queries are folded after inlining and
         // simplification, so that the estimates see the code that runs, and
         // before vectorization, which HPX accounts for itself (unseq and
-        // datapar policies). The pre-link step of ThinLTO has no optimizer
-        // early extension point, there the last one folds them. The pass does
-        // nothing once the queries are gone.
+        // datapar policies). The pre-link pipeline of ThinLTO has no optimizer
+        // early extension point, so the pass also runs at the optimizer last
+        // extension point. It does nothing once the queries are replaced.
         builder.registerOptimizerEarlyEPCallback(
             [](llvm::ModulePassManager& passes, llvm::OptimizationLevel,
                 llvm::ThinOrFullLTOPhase) {

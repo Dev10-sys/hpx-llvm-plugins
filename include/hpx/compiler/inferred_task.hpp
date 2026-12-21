@@ -14,7 +14,7 @@
 /// nothing and the function behaves as if it wasn't wrapped.
 ///
 /// A size or a run time the user gives always wins over the estimate:
-/// inferred_task(nano_task(f)) is a nano task whatever the compiler thinks.
+/// inferred_task(nano_task(f)) is a nano task whatever the compiler estimates.
 ///
 /// An HPX that asks the compiler itself (compiled with
 /// HPX_COMPILER_ANNOTATIONS, which the CMake target HPXLLVMPlugins::task_size
