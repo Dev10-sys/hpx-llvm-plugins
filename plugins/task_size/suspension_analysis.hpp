@@ -11,6 +11,7 @@
 #include <llvm/IR/DebugLoc.h>
 #include <llvm/IR/PassManager.h>
 
+#include <cstddef>
 #include <string>
 
 namespace llvm {
@@ -31,6 +32,11 @@ namespace hpx::llvm_plugins {
 
         // where in the code the reason is, if that is known
         llvm::DebugLoc location;
+
+        // whether it isn't proven only because the calls were nested too
+        // deep (see max_call_depth), which depends on where the function
+        // was reached from
+        bool too_deep = false;
 
         [[nodiscard]] bool never_suspends() const noexcept
         {
@@ -67,8 +73,16 @@ namespace hpx::llvm_plugins {
         [[nodiscard]] suspension_result check_call(
             llvm::CallBase const& call, llvm::TargetLibraryInfo const& tli);
 
+        // A result cut short by the depth of the calls holds for the depth
+        // it was computed with, and for any smaller one.
+        struct cached_result
+        {
+            suspension_result result;
+            std::size_t depth_left;
+        };
+
         llvm::FunctionAnalysisManager& fam_;
-        llvm::DenseMap<llvm::Function const*, suspension_result> cache_;
+        llvm::DenseMap<llvm::Function const*, cached_result> cache_;
         llvm::SmallPtrSet<llvm::Function const*, 8> in_progress_;
     };
 

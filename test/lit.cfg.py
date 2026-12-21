@@ -6,6 +6,7 @@
 
 import os
 import subprocess
+import sys
 
 import lit.formats
 
@@ -60,3 +61,5 @@ config.substitutions.append(("FileCheck", f"{tools}/FileCheck"))
 config.substitutions.append(("%not", f"{tools}/not"))
 config.substitutions.append(("%llvm-nm", f"{tools}/llvm-nm"))
 config.substitutions.append(("%llvm-dis", f"{tools}/llvm-dis"))
+# the Python lit runs with, for the scripts that write test inputs
+config.substitutions.append(("%{python}", f'"{sys.executable}"'))

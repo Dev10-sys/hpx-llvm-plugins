@@ -11,6 +11,7 @@
 #include <llvm/IR/DebugLoc.h>
 #include <llvm/IR/PassManager.h>
 
+#include <cstddef>
 #include <string>
 
 namespace llvm {
@@ -34,6 +35,11 @@ namespace hpx::llvm_plugins {
 
         // where in the code the reason is, if that is known
         llvm::DebugLoc location;
+
+        // whether there is no estimate only because the calls were nested
+        // too deep (see max_call_depth), which depends on where the
+        // function was reached from
+        bool too_deep = false;
 
         [[nodiscard]] bool known() const noexcept
         {
@@ -73,12 +79,26 @@ namespace hpx::llvm_plugins {
             llvm::TargetTransformInfo const& tti,
             llvm::TargetLibraryInfo const& tli);
 
+        // An estimate cut short by the depth of the calls holds for the
+        // depth it was computed with, and for any smaller one.
+        struct cached_estimate
+        {
+            task_time_estimate time;
+            std::size_t depth_left;
+        };
+
         llvm::FunctionAnalysisManager& fam_;
-        llvm::DenseMap<llvm::Function const*, task_time_estimate> cache_;
+        llvm::DenseMap<llvm::Function const*, cached_estimate> cache_;
         llvm::SmallPtrSet<llvm::Function const*, 8> in_progress_;
     };
 
     // The name of the query that hpx/compiler/inferred_task.hpp emits and the
     // plugin replaces.
     inline constexpr char const task_time_query_name[] = "hpx_task_time_ps_v1";
+
+    // The deepest nesting of calls the analyses follow. They recurse into
+    // each callee, and a chain of thousands of calls that aren't inlined
+    // would exhaust the stack of the compiler. A function that calls deeper
+    // gets no estimate and may suspend.
+    inline constexpr std::size_t max_call_depth = 64;
 }    // namespace hpx::llvm_plugins

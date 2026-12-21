@@ -182,16 +182,19 @@ namespace hpx::llvm_plugins {
 
     suspension_result suspension_analysis::check(llvm::Function& f)
     {
-        if (auto const it = cache_.find(&f); it != cache_.end())
+        std::size_t const depth_left = max_call_depth - in_progress_.size();
+        if (auto const it = cache_.find(&f); it != cache_.end() &&
+            (!it->second.result.too_deep ||
+                depth_left <= it->second.depth_left))
         {
-            return it->second;
+            return it->second.result;
         }
 
         in_progress_.insert(&f);
         suspension_result result = compute(f);
         in_progress_.erase(&f);
 
-        cache_.try_emplace(&f, result);
+        cache_.insert_or_assign(&f, cached_result{result, depth_left});
         return result;
     }
 
@@ -252,14 +255,25 @@ namespace hpx::llvm_plugins {
                 "is recursive, through " + readable_name(*callee),
                 call.getDebugLoc());
         }
+        if (in_progress_.size() >= max_call_depth)
+        {
+            std::string reason = "calls functions nested more than " +
+                std::to_string(max_call_depth) + " deep";
+            suspension_result result =
+                may_suspend(std::move(reason), call.getDebugLoc());
+            result.too_deep = true;
+            return result;
+        }
 
         suspension_result const callee_result = check(*callee);
         if (!callee_result.never_suspends())
         {
-            return may_suspend("calls " + readable_name(*callee) + ", which " +
-                    callee_result.reason,
+            suspension_result result = may_suspend("calls " +
+                    readable_name(*callee) + ", which " + callee_result.reason,
                 callee_result.location ? callee_result.location :
                                          call.getDebugLoc());
+            result.too_deep = callee_result.too_deep;
+            return result;
         }
         return {};
     }

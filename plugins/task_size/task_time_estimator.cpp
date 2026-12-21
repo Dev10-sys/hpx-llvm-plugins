@@ -449,16 +449,18 @@ namespace hpx::llvm_plugins {
 
     task_time_estimate task_time_estimator::estimate(llvm::Function& f)
     {
-        if (auto const it = cache_.find(&f); it != cache_.end())
+        std::size_t const depth_left = max_call_depth - in_progress_.size();
+        if (auto const it = cache_.find(&f); it != cache_.end() &&
+            (!it->second.time.too_deep || depth_left <= it->second.depth_left))
         {
-            return it->second;
+            return it->second.time;
         }
 
         in_progress_.insert(&f);
         task_time_estimate result = compute(f);
         in_progress_.erase(&f);
 
-        cache_.try_emplace(&f, result);
+        cache_.insert_or_assign(&f, cached_estimate{result, depth_left});
         return result;
     }
 
@@ -544,14 +546,26 @@ namespace hpx::llvm_plugins {
             return unknown("is recursive, through " + readable_name(*callee),
                 call.getDebugLoc());
         }
+        if (in_progress_.size() >= max_call_depth)
+        {
+            std::string reason = "calls functions nested more than " +
+                std::to_string(max_call_depth) + " deep";
+            task_time_estimate time =
+                unknown(std::move(reason), call.getDebugLoc());
+            time.too_deep = true;
+            return time;
+        }
 
         task_time_estimate const callee_time = estimate(*callee);
         if (!callee_time.known())
         {
-            return unknown("calls " + readable_name(*callee) + ", which " +
-                    callee_time.unknown_reason,
-                callee_time.location ? callee_time.location :
-                                       call.getDebugLoc());
+            task_time_estimate time =
+                unknown("calls " + readable_name(*callee) + ", which " +
+                        callee_time.unknown_reason,
+                    callee_time.location ? callee_time.location :
+                                           call.getDebugLoc());
+            time.too_deep = callee_time.too_deep;
+            return time;
         }
 
         task_time_estimate const overhead = instruction_cycles(tti, call);
