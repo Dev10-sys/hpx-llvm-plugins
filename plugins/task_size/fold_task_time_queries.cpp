@@ -414,7 +414,9 @@ namespace hpx::llvm_plugins {
         }
 
         // The calls of query with the probe each one asks about, nullptr if
-        // it isn't known at compile time. Other uses of query are no queries.
+        // it isn't known at compile time. Other uses of query are no queries,
+        // nor are the calls of a function of the same name that doesn't take
+        // a pointer and return an integer.
         llvm::SmallVector<std::pair<llvm::CallBase*, llvm::Function*>, 16>
         calls_of(llvm::Function* const query)
         {
@@ -428,7 +430,9 @@ namespace hpx::llvm_plugins {
             {
                 auto* const call = llvm::dyn_cast<llvm::CallBase>(user);
                 if (call == nullptr || call->getCalledOperand() != query ||
-                    call->arg_size() != 1)
+                    call->arg_size() != 1 ||
+                    !call->getArgOperand(0)->getType()->isPointerTy() ||
+                    !call->getType()->isIntegerTy())
                 {
                     continue;
                 }
