@@ -19,6 +19,9 @@ on:
         description: The branch of the HPX to test with
         default: compiler-annotations
 
+permissions:
+  contents: read
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}-${{ inputs.hpx_branch }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
