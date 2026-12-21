@@ -62,7 +62,9 @@ estimates of another.
 proves never to suspend no stack, where the default stack would be used.
 HPX does not read the stack size of a function when it creates a thread yet
 (step 6 of [HPX#8020](https://github.com/TheHPXProject/hpx/issues/8020)), so
-this takes effect once it does.
+this takes effect once it does. With
+[HPX#8513](https://github.com/TheHPXProject/hpx/pull/8513), `hpx::post` does;
+the CI also tests the branch with it merged.
 
 ### With inferred_task
 
@@ -281,7 +283,10 @@ The examples time a single call of their algorithms right after HPX has
 started. For 1000 terms, that time varied from run to run between 0.7 and
 64 ms for the original program, and between 0.2 and 34 ms with the changed
 policy compiled without the plugin, so the examples cannot show the effect
-of the estimate.
+of the estimate. Built unchanged against the branch `compiler-annotations`,
+with only `-DHPX_COMPILER_ANNOTATIONS` and the plugin added to the flags, the
+Taylor body gets the same estimate of 61.6 ns, the Mandelbrot loop the same
+remark, and the results are again the same as without the plugin.
 
 [Octo-Tiger](https://github.com/STEllAR-GROUP/octotiger) uses HPX's parallel
 algorithms only in the five `for_loop`s of its legacy gravity kernels
