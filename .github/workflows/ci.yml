@@ -37,7 +37,9 @@ jobs:
       - uses: actions/checkout@v7
       - name: clang-format 20 (the version HPX checks with)
         run: |
-          sudo apt-get update -q
+          # an unreachable repository of the runner image, such as
+          # packages.microsoft.com, makes the update fail, but not the install
+          sudo apt-get update -q || true
           sudo apt-get install -y -q clang-format-20
           find include plugins test bench -name '*.cpp' -o -name '*.hpp' \
             | xargs clang-format-20 --style=file --dry-run --Werror
@@ -180,7 +182,7 @@ jobs:
             echo "CC=clang-23" >> "$GITHUB_ENV"
             echo "CXX=clang++-23" >> "$GITHUB_ENV"
           else
-            sudo apt-get update -q
+            sudo apt-get update -q || true
             sudo apt-get install -y -q g++-14
             echo "CC=gcc-14" >> "$GITHUB_ENV"
             echo "CXX=g++-14" >> "$GITHUB_ENV"
