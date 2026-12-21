@@ -7,8 +7,9 @@
 # A module, not linked against LLVM: its LLVM symbols are those of the clang or
 # opt that loads it.
 add_library(
-  hpx_task_size MODULE fold_task_time_queries.cpp plugin.cpp
-                       suspension_analysis.cpp task_time_estimator.cpp
+  hpx_task_size MODULE
+  fold_task_time_queries.cpp library_functions.cpp plugin.cpp
+  suspension_analysis.cpp task_time_estimator.cpp
 )
 set_target_properties(
   hpx_task_size PROPERTIES PREFIX "" LIBRARY_OUTPUT_DIRECTORY

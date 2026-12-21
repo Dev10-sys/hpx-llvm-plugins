@@ -5,19 +5,21 @@
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 #include "suspension_analysis.hpp"
+#include "library_functions.hpp"
 #include "task_time_estimator.hpp"
 
+#include <llvm/ADT/STLExtras.h>
 #include <llvm/ADT/StringRef.h>
 #include <llvm/Analysis/MemoryBuiltins.h>
 #include <llvm/Analysis/TargetLibraryInfo.h>
 #include <llvm/Config/llvm-config.h>
-#include <llvm/Demangle/Demangle.h>
 #include <llvm/IR/Attributes.h>
 #include <llvm/IR/Function.h>
 #include <llvm/IR/InstrTypes.h>
 #include <llvm/IR/Instructions.h>
 #include <llvm/Support/Casting.h>
 
+#include <optional>
 #include <string>
 #include <utility>
 
@@ -29,11 +31,6 @@ namespace hpx::llvm_plugins {
             std::string reason, llvm::DebugLoc location)
         {
             return {std::move(reason), std::move(location)};
-        }
-
-        std::string readable_name(llvm::Function const& f)
-        {
-            return llvm::demangle(f.getName());
         }
 
         // Functions of the C and C++ runtime libraries that don't reach HPX:
@@ -76,14 +73,7 @@ namespace hpx::llvm_plugins {
                 "memcmp",
                 "bcmp",
             };
-            for (llvm::StringLiteral const n : names)
-            {
-                if (n == name)
-                {
-                    return true;
-                }
-            }
-            return false;
+            return llvm::is_contained(names, name);
         }
 
         // The replaceable global operator new and delete of the standard,
@@ -98,14 +88,7 @@ namespace hpx::llvm_plugins {
                 "St11align_val_tRKSt9nothrow_t",
             };
             auto const is_standard_suffix = [](llvm::StringRef const rest) {
-                for (llvm::StringLiteral const s : standard_suffixes)
-                {
-                    if (rest == s)
-                    {
-                        return true;
-                    }
-                }
-                return false;
+                return llvm::is_contained(standard_suffixes, rest);
             };
             auto const consume_size = [](llvm::StringRef& rest) {
                 return rest.consume_front("m") || rest.consume_front("j") ||
@@ -167,30 +150,17 @@ namespace hpx::llvm_plugins {
                 "bad_optional_access::",
                 "bad_variant_access::",
             };
-            for (llvm::StringLiteral const e : exceptions)
-            {
-                if (n.starts_with(e))
-                {
-                    return true;
-                }
-            }
-            return false;
+            return llvm::any_of(exceptions,
+                [n](llvm::StringLiteral const e) { return n.starts_with(e); });
         }
 
         bool is_math_function(
             llvm::TargetLibraryInfo const& tli, llvm::Function const& f)
         {
-#if LLVM_VERSION_MAJOR >= 24
-            llvm::LibFunc const lib_func = tli.getLibFunc(f);
-            if (lib_func == llvm::NotLibFunc || !tli.has(lib_func))
-#else
-            llvm::LibFunc lib_func;
-            if (!tli.getLibFunc(f, lib_func) || !tli.has(lib_func))
-#endif
-            {
-                return false;
-            }
-            return math_function_cycles(tli.getName(lib_func)).has_value();
+            std::optional<llvm::LibFunc> const lib_func =
+                library_function(tli, f);
+            return lib_func &&
+                math_function_cycles(tli.getName(*lib_func)).has_value();
         }
 
         // A call that allocates or frees memory (malloc, free, ...). LLVM 24
@@ -301,8 +271,8 @@ namespace hpx::llvm_plugins {
             return may_suspend("has no definition", llvm::DebugLoc());
         }
 
-        // every block counts, the ones that throw too: a thread can suspend
-        // on its way to a throw as well
+        // every block counts, including the ones that end in a throw: a
+        // thread can suspend before it throws
         auto const& tli = fam_.getResult<llvm::TargetLibraryAnalysis>(f);
         for (llvm::BasicBlock const& block : f)
         {

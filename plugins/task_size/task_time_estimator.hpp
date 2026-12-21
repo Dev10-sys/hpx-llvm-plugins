@@ -8,11 +8,9 @@
 
 #include <llvm/ADT/DenseMap.h>
 #include <llvm/ADT/SmallPtrSet.h>
-#include <llvm/ADT/StringRef.h>
 #include <llvm/IR/DebugLoc.h>
 #include <llvm/IR/PassManager.h>
 
-#include <optional>
 #include <string>
 
 namespace llvm {
@@ -79,15 +77,6 @@ namespace hpx::llvm_plugins {
         llvm::DenseMap<llvm::Function const*, task_time_estimate> cache_;
         llvm::SmallPtrSet<llvm::Function const*, 8> in_progress_;
     };
-
-    // The run time in cycles of a call of a math function of the C library
-    // (sin, sinf, sinl, ...), nullopt for any other name. It is used for
-    // calls of the function and as the least cost of its intrinsic
-    // (llvm.sin), which targets that call the library for it cost as any
-    // call. The numbers are glibc's on x86-64 (see the table), which is all a
-    // task size needs: sizes are a hundred times apart.
-    [[nodiscard]] std::optional<double> math_function_cycles(
-        llvm::StringRef name);
 
     // The name of the query that hpx/compiler/inferred_task.hpp emits and the
     // plugin replaces.
