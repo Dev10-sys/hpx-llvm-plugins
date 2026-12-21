@@ -318,7 +318,7 @@ the time is a factor of 1.4 in the number of cores.
   and core (see the README). Since `par` chunks by task size by default, it
   splits such a loop as if it did 3 to 6 times the work, and a step of 10000
   elements ran slower with the estimate than without it. The bytes a call
-  reads and writes, at the rates HPX measures for its memory, give a time
+  reads and writes, at the rates HPX uses for its memory, give a time
   closer to that of such loops: with 1 ns for the 16 bytes of an element, the
   steps of 1000 elements ran 1.5 to 2.2 times faster than without a time, and
   those of 10000 as fast. Giving HPX the bytes of a call needs the fields of
@@ -335,3 +335,41 @@ the time is a factor of 1.4 in the number of cores.
   run it, to get the same numbers everywhere; on AArch64 Linux they build for
   the host. The measurements were only done on x86-64 Linux, and the costs of
   the math functions are those of glibc on x86-64.
+- **Deep calls.** Both analyses follow calls 64 deep (`max_call_depth`), as
+  they recurse into each callee: a chain of 10000 calls that aren't inlined
+  exhausted the stack of opt. A function that calls deeper gets no estimate
+  and may suspend. A result cut short this way is only kept for calls at the
+  same depth or deeper, so that a function reached deep first and later
+  directly still gets its estimate (test/task_size/call_depth.ll).
+
+## Next steps
+
+In the order in which they would help most, from the measurements above:
+
+1. **The bytes of a call.** For each load and store of the probe whose
+   address advances with an argument (`ScalarEvolution` gives the stride),
+   the plugin can count the bytes a call reads and writes, and give them to
+   HPX with the time of the operations (`bytes`, `operations` of
+   `task_size_and_time`). `task_size_chunk_size` then takes the larger of the
+   time of the bytes, at the rates HPX uses for the caches and the
+   memory, and the time of the operations. For memory bound bodies this
+   replaces the time of a call that isn't vectorized by the time of its
+   data, which the heat equation shows to be the better one. It needs the
+   time of the operations of a vectorized call as well, from the costs the
+   target gives the vector instructions (`TargetTransformInfo` with vector
+   types), or the bytes alone would hide compute bound bodies.
+2. **Profile data.** A loop without a trip count or a bound gets no
+   estimate. With `-fprofile-use` the block frequencies come from measured
+   counts (`Function::getEntryCount`), and the average trip count of such a
+   loop is known from them. Using it only for functions with profile data
+   keeps the rule that a guess is worse than no estimate.
+3. **Functions of HPX that never suspend.** The proof stops at every call
+   into the HPX library. HPX could mark the functions that don't suspend
+   (`hpx::get_worker_thread_num`, the allocators, the parts of the
+   algorithms that only compute) with `[[clang::annotate(...)]]`, which the
+   plugin reads from `llvm.global.annotations`. The promise is then made and
+   kept next to the function it is about.
+4. **The arguments of a thread.** `hpx::post(f, x)` and `hpx::async(f, x)`
+   know the types of their arguments; passing them to `set_task_size` and
+   `set_stack_size` would cover generic and overloaded functions there, as
+   the algorithms do.
