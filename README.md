@@ -220,21 +220,26 @@ fork-join executor):
 
 | Body | n | Call | Estimate | par | inferred | timed |
 |---|---:|---:|---:|---:|---:|---:|
-| `2 * x + 1` | 100 | 6.0 ns | 2.0 ns | 1.9 us | 0.6 us | 0.6 us |
-| `2 * x + 1` | 1000 | 0.9 ns | 2.0 ns | 2.1 to 2.7 us | 0.7 to 0.8 us | 0.8 us |
-| `2 * x + 1` | 10000 | 0.5 ns | 2.0 ns | 2.7 to 2.9 us | 2.7 to 3.0 us | 2.9 to 3.0 us |
-| `sin` | 100 | 19 ns | 18 ns | 2.0 to 2.1 us | 1.6 to 1.7 us | 1.6 us |
-| `sin` | 1000 | 11 ns | 18 ns | 3.8 to 4.0 us | 3.9 us | 4.0 to 4.1 us |
-| `sin` | 10000 | 10.5 ns | 18 ns | 20.8 to 21.0 us | 18.4 to 20.4 us | 20.4 to 20.5 us |
-| Inner loop of 256 | 10 | 350 ns | 3838 ns | 2.4 us | 2.5 to 2.6 us | 3.1 to 3.3 us |
-| Inner loop of 256 | 100 | 297 ns | 3838 ns | 9.6 to 11.7 us | 9.8 to 11.5 us | 9.9 to 10.0 us |
-| 4 random loads | 1000 | 60 to 65 ns | none | 18.4 to 21.8 us | 15.1 to 16.5 us | 20.8 to 21.0 us |
+| `2 * x + 1` | 100 | 10 ns | 2.0 ns | 2.9 to 3.0 us | 1.0 us | 1.0 us |
+| `2 * x + 1` | 1000 | 0.8 to 1.4 ns | 2.0 ns | 2.9 to 3.0 us | 1.2 to 1.3 us | 0.8 to 1.2 us |
+| `2 * x + 1` | 10000 | 0.6 ns | 2.0 ns | 3.4 to 3.8 us | 4.3 us | 4.1 us |
+| `sin` | 100 | 27 ns | 18 ns | 2.9 to 3.1 us | 2.6 us | 2.5 to 2.6 us |
+| `sin` | 1000 | 17 ns | 18 ns | 4.6 to 4.9 us | 5.9 to 6.2 us | 5.2 to 5.7 us |
+| `sin` | 10000 | 10 ns | 18 ns | 23.2 to 24.0 us | 22.9 to 28.3 us | 23.6 to 24.5 us |
+| Inner loop of 256 | 10 | 540 to 580 ns | 3838 ns | 3.3 to 3.5 us | 3.7 to 4.4 us | 3.9 to 4.7 us |
+| Inner loop of 256 | 100 | 283 to 463 ns | 3838 ns | 13.9 to 14.8 us | 13.8 to 14.3 us | 14.2 to 14.6 us |
+| 4 random loads | 1000 | 69 to 73 ns | none | 14.9 to 15.6 us | 13.8 to 14.7 us | 16.9 to 17.2 us |
 
-- Loops of 100 and 1000 cheap bodies are about three times faster than with
+- Loops of 100 and 1000 cheap bodies are 2.4 to 3 times faster than with
   `par`, as fast as with the measured time: `par` chunks by task size, but it
   has no size for a body that gives none.
-- For `sin` and the inner loop, `par`, inferred and timed are within the
-  differences between the runs.
+- `2 * x + 1` over 10000 elements and `sin` over 1000 are up to 1.3 times
+  slower than with `par`, with the measured time as well: that is how
+  `task_size_chunk_size` splits this much work, not an error of the estimate.
+- The inner loop of 256 iterations is vectorized, and its estimate, the time
+  of the loop without vectorization, is 7 to 13 times the measured time (see
+  [docs/design.md](docs/design.md)). The loops over it take about as long as
+  with `par`.
 - The body with four dependent loads from a table of 128 MiB has no estimate.
   With the estimate the target's costs give (3.7 ns, while a call took 77 to
   585 ns), which the plugin computed before it left such bodies without one,
@@ -248,23 +253,28 @@ fork-join executor):
 A step of a heat equation, a `for_loop` over a three point stencil and a
 `transform` that copies the result back, both with generic lambdas and plain
 `par`, was built against the branch `compiler-annotations` (HPX master of
-2026-12-19), once with `HPXLLVMPlugins::task_size` and once without. The
-table shows the median time of a step with 4 threads, from three interleaved
-runs on the machine above under WSL 1:
+2026-12-19), once with `HPXLLVMPlugins::task_size` and once without. To see
+what a time computed from the bytes of an element would do, a third build gives
+both bodies 1 ns by hand with `hpx::timed_task` (16 bytes read and written at
+16 bytes per ns). The table shows the median time of a step with 4 threads,
+from six interleaved runs (three for the third build) on the machine above
+under WSL 1:
 
-| n | With the plugin | Without |
-|---:|---:|---:|
-| 1000 | 4.3 to 4.6 us | 3.5 to 4.6 us |
-| 10000 | 9.2 to 12.5 us | 6.9 to 8.4 us |
-| 100000 | 46.9 to 58.5 us | 43.9 to 69.2 us |
+| n | With the plugin | Without | 1 ns by hand |
+|---:|---:|---:|---:|
+| 1000 | 2.4 to 2.8 us | 2.2 to 3.3 us | 1.5 us |
+| 10000 | 6.1 to 10.0 us | 4.1 to 6.8 us | 4.9 to 6.3 us |
+| 100000 | 27.2 to 47.4 us | 29.4 to 52.1 us | 28.5 to 34.7 us |
 
-The results are the same with and without the plugin. The stencil is
-estimated at 6.0 ns a call and the copy at 0.33 ns. Those are the times of
-calls that are not vectorized (see [docs/design.md](docs/design.md)). The
-steps of 100000 elements with the plugin, which run on all 4 cores, take 1.9
-to 2.3 ns per element and core for both loops together, so the estimate is
-about three times too high. At 10000 elements, `par` splits the loop for the
-60 us of work the estimate gives, and the step is slower than without it.
+The results are the same in all three. The stencil is estimated at 6.0 ns a
+call and the copy at 0.33 ns. Those are the times of calls that are not
+vectorized (see [docs/design.md](docs/design.md)). The steps of 100000
+elements with the plugin, which run on all 4 cores, take 1.1 to 1.9 ns per
+element and core for both loops together, so the estimate is 3 to 6 times too
+high. At 10000 elements, `par` splits the loop for the 60 us of work the
+estimate gives, and the step is slower than without it. The time of the bytes
+makes the steps of 1000 elements 1.5 to 2.2 times faster, and those of 10000
+as fast as without an estimate.
 
 ## Tests with applications
 

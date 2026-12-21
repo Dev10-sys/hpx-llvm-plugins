@@ -314,10 +314,16 @@ the time is a factor of 1.4 in the number of cores.
   vectorized. The compiler may vectorize the loop HPX runs the calls in, and
   HPX calls a `simd_safe` function with packs of elements. Such a loop then
   takes less time per element than the estimate: a three point stencil was
-  estimated at 6.0 ns a call, while its loop took about 2 ns per element and
-  core (see the README). Since `par` chunks by task size by default, it
-  splits such a loop as if it did three times the work, and a step of 10000
-  elements ran slower with the estimate than without it.
+  estimated at 6.0 ns a call, while its loop took 1.1 to 1.9 ns per element
+  and core (see the README). Since `par` chunks by task size by default, it
+  splits such a loop as if it did 3 to 6 times the work, and a step of 10000
+  elements ran slower with the estimate than without it. The bytes a call
+  reads and writes, at the rates HPX measures for its memory, give a time
+  closer to that of such loops: with 1 ns for the 16 bytes of an element, the
+  steps of 1000 elements ran 1.5 to 2.2 times faster than without a time, and
+  those of 10000 as fast. Giving HPX the bytes of a call needs the fields of
+  `task_size_and_time` that describe them (`bytes`, `factor`, `operations`)
+  to be filled from the compiler as well.
 - **Stack sizes.** The proof is deliberately narrow: any call into code
   outside the module, a lock of the C library or a print among them, makes a
   function "may suspend". A list of the functions of HPX and of the C
