@@ -1,0 +1,6 @@
+SPDXVersion: SPDX-2.1
+DataLicense: CC0-1.0
+PackageName: hpx-llvm-plugins, LLVM pass plugins for HPX
+PackageOriginator: Person: Dev10-sys
+PackageHomePage: https://github.com/Dev10-sys/hpx-llvm-plugins
+PackageLicenseDeclared: BSL-1.0
