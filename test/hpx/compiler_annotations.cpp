@@ -120,46 +120,63 @@ namespace {
     }
 
 #if defined(HPX_TEST_STACK_SIZES)
+    using hpx::threads::thread_stacksize;
+
+    // the stack size hpx::post gives the thread of f, called with arguments
+    // of the types Args
+    template <typename... Args, typename F>
+    thread_stacksize stack_size_of(F const& f)
+    {
+        return hpx::threads::detail::set_stack_size<Args...>(
+            thread_stacksize::default_, f);
+    }
+
+    struct yields_when_destroyed
+    {
+        yields_when_destroyed() = default;
+        yields_when_destroyed(yields_when_destroyed const&) {}
+        ~yields_when_destroyed()
+        {
+            hpx::this_thread::yield();
+        }
+    };
+
+    struct yields_as_rvalue
+    {
+        void operator()() & {}
+        void operator()() &&
+        {
+            hpx::this_thread::yield();
+        }
+    };
+
     void stack_sizes()
     {
-        using hpx::threads::thread_stacksize;
-
         // proven never to suspend: no stack instead of the default one
-        thread_stacksize stack_size = thread_stacksize::default_;
-        hpx::threads::detail::set_stack_size(stack_size, [] { return 6 * 7; });
-        HPX_TEST(stack_size == thread_stacksize::nostack);
+        HPX_TEST(
+            stack_size_of([] { return 6 * 7; }) == thread_stacksize::nostack);
 
         // a call the compiler can't see may suspend
         double x = 1.0;
-        stack_size = thread_stacksize::default_;
-        hpx::threads::detail::set_stack_size(
-            stack_size, [&x] { opaque_update(x); });
-        HPX_TEST(stack_size == thread_stacksize::default_);
+        HPX_TEST(stack_size_of([&x] { opaque_update(x); }) ==
+            thread_stacksize::default_);
 
         // a stack size of the user wins
-        stack_size = thread_stacksize::default_;
-        hpx::threads::detail::set_stack_size(
-            stack_size, hpx::threads::large_stack([] { return 6 * 7; }));
-        HPX_TEST(stack_size == thread_stacksize::large);
+        HPX_TEST(stack_size_of(hpx::threads::large_stack(
+                     [] { return 6 * 7; })) == thread_stacksize::large);
 
-        // the arguments hpx::async binds (deferred_call)
-        stack_size = thread_stacksize::default_;
-        hpx::threads::detail::set_stack_size(stack_size,
-            hpx::util::deferred_call([](int i) { return 6 * i; }, 7));
-        HPX_TEST(stack_size == thread_stacksize::nostack);
+        // with arguments, a generic function included
+        HPX_TEST(stack_size_of<double>([](double d) { return 2.0 * d; }) ==
+            thread_stacksize::nostack);
+        HPX_TEST(stack_size_of<double&>([](auto& d) { d = 2.0 * d; }) ==
+            thread_stacksize::nostack);
+        HPX_TEST(stack_size_of([](double d) { return 2.0 * d; }) ==
+            thread_stacksize::default_);
     }
 
     // functions that suspend through HPX keep the default stack
     void suspending_functions_keep_their_stack()
     {
-        using hpx::threads::thread_stacksize;
-
-        auto const stack_size_of = [](auto const& f) {
-            thread_stacksize stack_size = thread_stacksize::default_;
-            hpx::threads::detail::set_stack_size(stack_size, f);
-            return stack_size;
-        };
-
         HPX_TEST(stack_size_of([] { hpx::this_thread::yield(); }) ==
             thread_stacksize::default_);
 
@@ -174,29 +191,41 @@ namespace {
         hpx::latch done(1);
         HPX_TEST(stack_size_of([&done] { done.arrive_and_wait(); }) ==
             thread_stacksize::default_);
+
+        // the thread also destroys the function and its arguments, and calls
+        // the function as an rvalue
+        yields_when_destroyed const y;
+        HPX_TEST(
+            stack_size_of([y] { (void) y; }) == thread_stacksize::default_);
+        HPX_TEST(stack_size_of<yields_when_destroyed>(
+                     [](yields_when_destroyed const&) {}) ==
+            thread_stacksize::default_);
+        HPX_TEST(
+            stack_size_of(yields_as_rvalue()) == thread_stacksize::default_);
+
+        // an argument given by reference is destroyed by its owner
+        HPX_TEST(stack_size_of<yields_when_destroyed&>(
+                     [](yields_when_destroyed const&) {}) ==
+            thread_stacksize::nostack);
     }
 
-    // a thread without a stack runs a function proven never to suspend
-    void threads_without_a_stack_run()
+    // hpx::post runs functions with and without a stack
+    void posted_functions_run()
     {
-        using hpx::threads::thread_stacksize;
-
-        std::atomic<int> result(0);
-        auto const f = [&result] {
-            result.store(42, std::memory_order_release);
-        };
-        thread_stacksize stack_size = thread_stacksize::default_;
-        hpx::threads::detail::set_stack_size(stack_size, f);
-        HPX_TEST(stack_size == thread_stacksize::nostack);
-
-        hpx::post(hpx::execution::experimental::with_stacksize(
-                      hpx::execution::parallel_executor(), stack_size),
-            f);
-        while (result.load(std::memory_order_acquire) != 42)
+        std::atomic<int> count(0);
+        hpx::post([&count] { ++count; });
+        hpx::post([&count](int i) { count += i; }, 1);
+        hpx::post([&count](yields_when_destroyed const&) { ++count; },
+            yields_when_destroyed());
+        hpx::post([&count, y = yields_when_destroyed()] {
+            (void) y;
+            ++count;
+        });
+        while (count.load() != 4)
         {
             hpx::this_thread::yield();
         }
-        HPX_TEST_EQ(result.load(), 42);
+        HPX_TEST_EQ(count.load(), 4);
     }
 #endif
 
@@ -236,7 +265,7 @@ namespace {
 #if defined(HPX_TEST_STACK_SIZES)
         stack_sizes();
         suspending_functions_keep_their_stack();
-        threads_without_a_stack_run();
+        posted_functions_run();
 #endif
         inferred_task_still_works();
         algorithms_run_the_function();

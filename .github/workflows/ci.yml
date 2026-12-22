@@ -17,7 +17,7 @@ on:
         default: https://github.com/Dev10-sys/hpx.git
       hpx_branch:
         description: The branch of the HPX to test with
-        default: compiler-annotations
+        default: compiler-stack-sizes
 
 permissions:
   contents: read
@@ -30,7 +30,7 @@ concurrency:
 # that the plugin needs while it is under review
 env:
   HPX_REPOSITORY: ${{ inputs.hpx_repository || 'https://github.com/Dev10-sys/hpx.git' }}
-  HPX_BRANCH: ${{ inputs.hpx_branch || 'compiler-annotations' }}
+  HPX_BRANCH: ${{ inputs.hpx_branch || 'compiler-stack-sizes' }}
 
 jobs:
   # The checks of HPX's check-formatting workflow, with the tools of the same

@@ -48,10 +48,11 @@ int main() {}"
 )
 # and, from a later change of HPX, for the stack sizes of functions
 check_cxx_source_compiles(
-  "#include <hpx/modules/thread_support.hpp>
+  "#include <hpx/modules/threading_base.hpp>
+static_assert(noexcept(hpx::traits::detail::compiler_never_suspends<int>()));
 int main() {
-  return static_cast<int>(hpx::traits::detail::with_compiler_stack_size<int>(
-      hpx::threads::thread_stacksize::default_));
+  return static_cast<int>(hpx::threads::detail::set_stack_size<int>(
+      hpx::threads::thread_stacksize::default_, [](int) {}));
 }"
   HPX_LLVM_PLUGINS_HPX_ASKS_FOR_STACK_SIZES
 )

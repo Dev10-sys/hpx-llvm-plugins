@@ -35,9 +35,9 @@ There are two ways to get the plugin's answers to HPX.
 
 ### With an HPX that asks the compiler
 
-An HPX with the change in the branch `compiler-annotations` of
-[Dev10-sys/hpx](https://github.com/Dev10-sys/hpx/tree/compiler-annotations)
-(proposed for HPX, not merged yet) asks the compiler itself when the program
+An HPX with the change in the branch `compiler-task-sizes` of
+[Dev10-sys/hpx](https://github.com/Dev10-sys/hpx/tree/compiler-task-sizes)
+([HPX#8879](https://github.com/TheHPXProject/hpx/pull/8879), not merged yet) asks the compiler itself when the program
 defines `HPX_COMPILER_ANNOTATIONS`. Every function that HPX's algorithms,
 `hpx::post` and `hpx::async` run without a size or a time of its own gets the
 estimate, generic lambdas included, since the algorithms pass the types of
@@ -58,13 +58,9 @@ Give them to every source file of a program: the templates of HPX that ask
 the compiler are instantiated differently without the macro, and the linker
 keeps one of them, so that a source file compiled without it may lose the
 estimates of another.
-`hpx::threads::detail::set_stack_size` also gives a function that the plugin
-proves never to suspend no stack, where the default stack would be used.
-HPX does not read the stack size of a function when it creates a thread yet
-(step 6 of [HPX#8020](https://github.com/TheHPXProject/hpx/issues/8020)), so
-this takes effect once it does. With
-[HPX#8513](https://github.com/TheHPXProject/hpx/pull/8513), `hpx::post` does;
-the CI also tests the branch with it merged.
+With the branch `compiler-stack-sizes`, `hpx::post` also runs a function
+without a stack if the plugin proves that its thread never suspends, where the
+default stack would be used.
 
 ### With inferred_task
 
@@ -417,8 +413,7 @@ directory, so that `inferred_task(f)` behaves like `f`.
 - `hpx::post` and `hpx::async` ask about the function they are given with the
   parameters of its only call operator: a generic or overloaded function
   gets no estimate there, since HPX doesn't pass the types of the arguments
-  (`hpx::post(f, x)`). HPX does not read the stack size of a function yet
-  (see above).
+  (`hpx::post(f, x)`).
 - The estimate assumes that loads and stores hit the L1 cache, other than
   those at addresses computed from loaded data.
 - A good estimate does not always make a loop faster: how many cores a loop

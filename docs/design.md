@@ -127,13 +127,18 @@ suspend.
 In HPX, `set_stack_size(stack_size, f)` gives a function without a stack size
 of its own no stack if the compiler proved that it never suspends and the
 given stack size is the default one. A larger stack was asked for on purpose,
-and `current` is a choice of the caller; both are kept. HPX does not call
-`set_stack_size` when it creates a thread yet; that is step 6 of
-[HPX#8020](https://github.com/TheHPXProject/hpx/issues/8020).
-[HPX#8513](https://github.com/TheHPXProject/hpx/pull/8513) makes `hpx::post`
-call it, and a thread that runs code of its own after the function
-(`hpx::thread`, `run_as_hpx_thread`) call `set_stack_size_keep_stack`, which
-doesn't ask the compiler. The CI also tests the branch with #8513 merged.
+and `current` is a choice of the caller; both are kept. `hpx::post` calls it
+since [HPX#8513](https://github.com/TheHPXProject/hpx/pull/8513). A thread
+that runs code of its own after the function (`hpx::thread`,
+`run_as_hpx_thread`) calls `set_stack_size_keep_stack`, which doesn't ask the
+compiler.
+
+The thread does more than call the function: it calls it as an rvalue, and it
+destroys the function and the arguments it stores. A destructor can suspend
+too, for instance that of a captured `hpx::jthread`, which joins. The probe
+does all of that, with the types of the arguments that `hpx::post` passes to
+`set_stack_size`. A function that takes arguments isn't asked about without
+their types.
 
 ## Precedence
 
@@ -370,6 +375,6 @@ In the order in which they would help most, from the measurements above:
    plugin reads from `llvm.global.annotations`. The promise is then made and
    kept next to the function it is about.
 4. **The arguments of a thread.** `hpx::post(f, x)` and `hpx::async(f, x)`
-   know the types of their arguments; passing them to `set_task_size` and
-   `set_stack_size` would cover generic and overloaded functions there, as
-   the algorithms do.
+   know the types of their arguments; passing them to `set_task_size` would
+   give generic and overloaded functions an estimate there, as the algorithms
+   do and as `hpx::post` does for the stack size.
