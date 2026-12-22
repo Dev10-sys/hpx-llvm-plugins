@@ -37,11 +37,11 @@ There are two ways to get the plugin's answers to HPX.
 
 An HPX with the change in the branch `compiler-task-sizes` of
 [Dev10-sys/hpx](https://github.com/Dev10-sys/hpx/tree/compiler-task-sizes)
-([HPX#8879](https://github.com/TheHPXProject/hpx/pull/8879), not merged yet) asks the compiler itself when the program
-defines `HPX_COMPILER_ANNOTATIONS`. Every function that HPX's algorithms,
-`hpx::post` and `hpx::async` run without a size or a time of its own gets the
-estimate, generic lambdas included, since the algorithms pass the types of
-the elements:
+([HPX#8879](https://github.com/TheHPXProject/hpx/pull/8879), not merged yet)
+asks the compiler itself when the program defines `HPX_COMPILER_ANNOTATIONS`.
+Every function that HPX's algorithms, `hpx::post` and `hpx::async` run without
+a size or a time of its own gets the estimate, generic lambdas included, since
+the algorithms pass the types of the elements:
 
 ```cpp
 hpx::for_each(policy, v.begin(), v.end(),
