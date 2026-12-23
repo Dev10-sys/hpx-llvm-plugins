@@ -34,7 +34,7 @@ concurrency:
 # that the plugin needs while it is under review
 env:
   HPX_REPOSITORY: ${{ inputs.hpx_repository || (github.event_name == 'schedule' && 'https://github.com/TheHPXProject/hpx.git') || 'https://github.com/Dev10-sys/hpx.git' }}
-  HPX_BRANCH: ${{ inputs.hpx_branch || (github.event_name == 'schedule' && 'master') || 'compiler-task-sizes-check' }}
+  HPX_BRANCH: ${{ inputs.hpx_branch || (github.event_name == 'schedule' && 'master') || 'compiler-stack-sizes-check' }}
 
 jobs:
   # The checks of HPX's check-formatting workflow, with the tools of the same
