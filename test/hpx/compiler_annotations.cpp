@@ -42,12 +42,13 @@ namespace {
 
     using namespace std::chrono_literals;
     namespace pd = hpx::parallel::detail;
+    using par = hpx::execution::parallel_policy;
 
     void functions_are_estimated()
     {
         auto const scale = [](double& x) { x = 2.0 * x + 1.0; };
         hpx::threads::task_size_and_time const call =
-            pd::task_size_of_call<double&>(scale);
+            pd::task_size_of_call<par, double&>(scale);
         HPX_TEST(call.size == task_size::nano);
         HPX_TEST_LT(0, call.time.count());
         HPX_TEST_LT(call.time, hpx::chrono::picoseconds(100ns));
@@ -55,15 +56,16 @@ namespace {
         // a generic function, for the types the algorithm calls it with
         auto const generic = [](auto& x) { x = 2.0 * x + 1.0; };
         hpx::threads::task_size_and_time const generic_call =
-            pd::task_size_of_call<double&>(generic);
+            pd::task_size_of_call<par, double&>(generic);
         HPX_TEST(generic_call.size == task_size::nano);
         HPX_TEST_LT(0, generic_call.time.count());
 
-        // what the chunker reads for the function of a loop
+        // the chunker isn't told a time for a function that runs a chunk
         auto const sized = hpx::threads::detail::with_task_size_of(
-            [] {}, [](double& x) { x = 2.0 * x + 1.0; });
-        HPX_TEST_LT(0,
-            hpx::traits::get_task_time<decltype(sized)>::call(sized).count());
+            [] {}, [](double* x, std::size_t) { *x = 2.0 * *x + 1.0; });
+        HPX_TEST_EQ(
+            hpx::traits::get_task_time<decltype(sized)>::call(sized).count(),
+            0);
 
         // what for_loop gives its partitioner for a body that indexes
         // memory with the loop variable
@@ -86,7 +88,7 @@ namespace {
     {
         auto const opaque = [](double& x) { opaque_update(x); };
         hpx::threads::task_size_and_time const call =
-            pd::task_size_of_call<double&>(opaque);
+            pd::task_size_of_call<par, double&>(opaque);
         HPX_TEST(call.size == task_size::unknown);
         HPX_TEST_EQ(call.time.count(), 0);
 
@@ -95,7 +97,7 @@ namespace {
                 x[i] += 1.0;
         };
         hpx::threads::task_size_and_time const loop_call =
-            pd::task_size_of_call<double*, int>(loop_n);
+            pd::task_size_of_call<par, double*, int>(loop_n);
         HPX_TEST_EQ(loop_call.time.count(), 0);
     }
 
@@ -104,17 +106,17 @@ namespace {
         auto body = [](double& x) { x = 2.0 * x + 1.0; };
 
         hpx::threads::task_size_and_time const large =
-            pd::task_size_of_call<double&>(hpx::large_task(body));
+            pd::task_size_of_call<par, double&>(hpx::large_task(body));
         HPX_TEST(large.size == task_size::large);
         HPX_TEST_EQ(large.time.count(), 0);
 
-        HPX_TEST_EQ(
-            pd::task_size_of_call<double&>(hpx::timed_task(body, 5us)).time,
-            hpx::chrono::picoseconds(5us));
+        hpx::threads::task_size_and_time const timed =
+            pd::task_size_of_call<par, double&>(hpx::timed_task(body, 5us));
+        HPX_TEST_EQ(timed.time.count(), hpx::chrono::picoseconds(5us).count());
 
         // the library's operations keep the sizes HPX gives them
         hpx::threads::task_size_and_time const plus =
-            pd::task_size_of_call<double, double>(std::plus<>());
+            pd::task_size_of_call<par, double, double>(std::plus<>());
         HPX_TEST(plus.size == task_size::nano);
         HPX_TEST_EQ(plus.time.count(), 0);
     }

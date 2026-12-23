@@ -43,6 +43,23 @@ namespace {
         return hpx::traits::get_task_size_for<F, Args...>::call(f);
     }
 
+    // What the algorithms read before they run a loop body. An HPX that asks
+    // the compiler itself needs to know the policy as well.
+    template <typename... Args, typename F>
+    hpx::threads::task_size_and_time call_of(F const& f)
+    {
+        namespace pd = hpx::parallel::detail;
+        if constexpr (requires { pd::task_size_of_call<Args...>(f); })
+        {
+            return pd::task_size_of_call<Args...>(f);
+        }
+        else
+        {
+            return pd::task_size_of_call<hpx::execution::parallel_policy,
+                Args...>(f);
+        }
+    }
+
     template <typename F>
     hpx::chrono::picoseconds time_of(F const& f)
     {
@@ -67,9 +84,8 @@ namespace {
             HPX_TEST_EQ(time_of(scale).count(), 0);
         }
 
-        // what the algorithms read before they run a loop body
         hpx::threads::task_size_and_time const iteration =
-            hpx::parallel::detail::task_size_of_call<double&>(scale);
+            call_of<double&>(scale);
         HPX_TEST(iteration.size ==
             (with_plugin ? task_size::nano : task_size::unknown));
         HPX_TEST_EQ(iteration.time, time_of(scale));
