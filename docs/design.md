@@ -308,7 +308,10 @@ the time is a factor of 1.4 in the number of cores.
 - **The change to HPX is a proposal.** Without it, only wrapped functions are
   estimated, and generic lambdas only get a task size, since
   `get_task_time<F>` has no argument types. Where HPX asks, the macro, the
-  names and the places it asks at need to be agreed with its maintainers.
+  names and the places it asks at are being discussed with its maintainers
+  in [HPX#8879](https://github.com/TheHPXProject/hpx/pull/8879). The CI builds
+  and tests the plugin with HPX master every night, so that a change of HPX
+  that breaks it is noticed the next day.
 - **Arguments of a thread.** `set_task_size(hint, f)` doesn't get the types
   of the arguments `hpx::post(f, x)` passes, so `f` is asked about with the
   parameters of its only call operator, and a generic or overloaded `f` is
