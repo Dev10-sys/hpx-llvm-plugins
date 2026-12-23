@@ -1,0 +1,111 @@
+# Copyright (c) 2026 Dev10-sys
+#
+# SPDX-License-Identifier: BSL-1.0
+# Distributed under the Boost Software License, Version 1.0. (See accompanying
+# file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+# Test branch only: the algorithm tests with HPX_COMPILER_ANNOTATIONS defined
+# for all of them, so that every algorithm asks about its function with every
+# policy, and the test of the change with and without its fixes.
+
+name: Review check
+
+on:
+  push:
+    branches: [hpx-review-check]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    container: ${{ matrix.container }}
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: datapar tests, all annotated
+            container: stellargroup/build_env:24
+            type: Release
+            flags: -DHPX_COMPILER_ANNOTATIONS
+            tests: tests.unit.modules.algorithms.datapar_algorithms
+            regex: algorithms.datapar_algorithms
+          - name: algorithm tests, all annotated
+            container: stellargroup/build_env:24
+            type: Release
+            flags: -DHPX_COMPILER_ANNOTATIONS
+            tests: tests.unit.modules.algorithms.algorithms
+            regex: modules.algorithms.algorithms
+          - name: range tests, all annotated
+            container: stellargroup/build_env:24
+            type: Release
+            flags: -DHPX_COMPILER_ANNOTATIONS
+            tests: tests.unit.modules.algorithms.container_algorithms
+            regex: modules.algorithms.container_algorithms
+          - name: clang 19, old standard library
+            container: stellargroup/build_env:19
+            type: Debug
+            flags: ''
+            tests: tests.unit.modules.algorithms.task_sizes tests.unit.modules.threading_base tests.unit.modules.thread_support
+            regex: task_sizes|modules.threading_base|modules.thread_support
+          - name: without the fixes
+            container: stellargroup/build_env:24
+            type: Release
+            flags: ''
+            tests: task_sizes_compiler_test
+            regex: task_sizes_compiler
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: Dev10-sys/hpx
+          ref: compiler-task-sizes-check
+          fetch-depth: 300
+      - name: Configure
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          echo "$CXX"; ${CXX:-c++} --version
+          cmake . -Bbuild -GNinja \
+            -DHPX_WITH_CXX_STANDARD=20 \
+            -DCMAKE_BUILD_TYPE=${{ matrix.type }} \
+            -DCMAKE_CXX_FLAGS="${{ matrix.flags }}" \
+            -DHPX_WITH_MALLOC=system \
+            -DHPX_WITH_FETCH_ASIO=ON \
+            -DHPX_WITH_NETWORKING=OFF \
+            -DHPX_WITH_DISTRIBUTED_RUNTIME=OFF \
+            -DHPX_WITH_EXAMPLES=OFF \
+            -DHPX_WITH_TESTS=ON \
+            -DHPX_WITH_TESTS_BENCHMARKS=OFF \
+            -DHPX_WITH_TESTS_MAX_THREADS_PER_LOCALITY=4 \
+            -DHPX_WITH_COMPILER_WARNINGS=ON \
+            -DHPX_WITH_DATAPAR_BACKEND=EMULATE
+      - name: Build HPX
+        run: cmake --build build -j 4 --target hpx_core
+      - name: Build the tests
+        run: cmake --build build -j 3 --target ${{ matrix.tests }} -- -k 0
+      - name: Run the tests
+        if: always()
+        run: cd build && ctest --output-on-failure --timeout 300 -R '${{ matrix.regex }}'
+      - name: The test has to fail without each of the fixes
+        if: matrix.name == 'without the fixes'
+        run: |
+          a=libs/core/algorithms/include/hpx/parallel/algorithms/detail/task_size_argument.hpp
+          s=libs/core/threading_base/include/hpx/threading_base/sized_function.hpp
+          git log --oneline -3
+          # 1. ask for the vectorizing policies
+          sed -i 's/hpx::is_vectorpack_execution_policy_v<ExPolicy> ||/false ||/' $a
+          git diff --stat
+          cmake --build build -j 3 --target task_sizes_compiler_test
+          if (cd build && ctest --output-on-failure -R task_sizes_compiler); then
+            echo "passed with the vectorizing policies asked about"; exit 1
+          fi
+          git checkout $a
+          # 2. let the chunker ask
+          git show 43c6b181e0:$s > $s
+          git diff --stat
+          cmake --build build -j 3 --target task_sizes_compiler_test
+          if (cd build && ctest --output-on-failure -R task_sizes_compiler); then
+            echo "passed with a chunk asked about"; exit 1
+          fi
