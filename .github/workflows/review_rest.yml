@@ -1,0 +1,166 @@
+# Copyright (c) 2026 Dev10-sys
+#
+# SPDX-License-Identifier: BSL-1.0
+# Distributed under the Boost Software License, Version 1.0. (See accompanying
+# file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+# Test branch only: the algorithm tests with HPX_COMPILER_ANNOTATIONS defined
+# for all of them, so that every algorithm asks about its function with every
+# policy, and the test of the change with and without its fixes.
+
+name: Review check
+
+on:
+  push:
+    branches: [hpx-review-rest]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    container: ${{ matrix.container }}
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: gcc trunk
+            container: stellargroup/gcc_trunk_build_env:3
+            type: Release
+            flags: ''
+            tests: tests.unit.modules.algorithms.task_sizes reduce_kernel_datapar_test foreach_test for_loop_test benchmark_chunking_overhead_test
+            regex: task_sizes|reduce_kernel_datapar|algorithms.algorithms.(foreach|for_loop)$
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: Dev10-sys/hpx
+          ref: compiler-task-sizes-check
+          fetch-depth: 300
+      - name: Configure
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          echo "$CXX"; ${CXX:-c++} --version
+          cmake . -Bbuild -GNinja \
+            -DHPX_WITH_CXX_STANDARD=20 \
+            -DCMAKE_BUILD_TYPE=${{ matrix.type }} \
+            -DCMAKE_CXX_FLAGS="${{ matrix.flags }}" \
+            -DHPX_WITH_MALLOC=system \
+            -DHPX_WITH_FETCH_ASIO=ON \
+            -DHPX_WITH_NETWORKING=OFF \
+            -DHPX_WITH_DISTRIBUTED_RUNTIME=OFF \
+            -DHPX_WITH_EXAMPLES=OFF \
+            -DHPX_WITH_TESTS=ON \
+            -DHPX_WITH_TESTS_BENCHMARKS=ON \
+            -DHPX_WITH_TESTS_MAX_THREADS_PER_LOCALITY=4 \
+            -DHPX_WITH_COMPILER_WARNINGS=ON \
+            -DHPX_WITH_DATAPAR_BACKEND=EMULATE
+      - name: Build HPX
+        run: cmake --build build -j 4 --target hpx_core
+      - name: Build the tests
+        run: cmake --build build -j 3 --target ${{ matrix.tests }} -- -k 0
+      - name: Run the tests
+        if: always()
+        run: cd build && ctest --output-on-failure --timeout 300 -R '${{ matrix.regex }}'
+      - name: The test has to fail without each of the fixes
+        if: matrix.name == 'without the fixes'
+        run: |
+          a=libs/core/algorithms/include/hpx/parallel/algorithms/detail/task_size_argument.hpp
+          s=libs/core/threading_base/include/hpx/threading_base/sized_function.hpp
+          git log --oneline -3
+          # 1. ask for the vectorizing policies
+          sed -i 's/hpx::is_vectorpack_execution_policy_v<ExPolicy> ||/false ||/' $a
+          git diff --stat
+          cmake --build build -j 3 --target task_sizes_compiler_test
+          if (cd build && ctest --output-on-failure -R task_sizes_compiler); then
+            echo "passed with the vectorizing policies asked about"; exit 1
+          fi
+          git checkout $a
+          # 2. let the chunker ask
+          git show 43c6b181e0:$s > $s
+          git diff --stat
+          cmake --build build -j 3 --target task_sizes_compiler_test
+          if (cd build && ctest --output-on-failure -R task_sizes_compiler); then
+            echo "passed with a chunk asked about"; exit 1
+          fi
+
+  # as linux_release_modules.yml
+  modules:
+    name: C++ modules
+    runs-on: ubuntu-latest
+    container: stellargroup/build_env:24
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: Dev10-sys/hpx
+          ref: compiler-task-sizes-check
+      - name: Configure
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          cmake . -Bbuild -GNinja \
+            -DHPX_WITH_CXX_STANDARD=23 \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DHPX_WITH_MALLOC=system \
+            -DHPX_WITH_FETCH_ASIO=ON \
+            -DHPX_WITH_ASIO_TAG=asio-1-34-2 \
+            -DHPX_WITH_EXAMPLES=OFF \
+            -DHPX_WITH_TESTS=ON \
+            -DHPX_WITH_TESTS_MAX_THREADS_PER_LOCALITY=2 \
+            -DHPX_WITH_CXX_MODULES=ON \
+            -DHPX_WITH_COMPILER_WARNINGS=ON \
+            -DHPX_WITH_COMPILER_WARNINGS_AS_ERRORS=ON \
+            -DHPX_WITH_DATAPAR=ON \
+            -DHPX_WITH_DATAPAR_BACKEND=EMULATE
+      - name: Build HPX
+        run: cmake --build build --target hpx_core core
+      - name: Build the tests
+        run: cmake --build build -j 2 --target algorithm_just_test task_sizes_compiler_test task_sizes_multi_call_test task_sizes_timed_test reduce_kernel_datapar_test -- -k 0
+      - name: Run the tests
+        if: always()
+        run: cd build && ctest --output-on-failure --timeout 300 -R 'task_sizes_(compiler|multi_call|timed)|reduce_kernel_datapar|algorithm_just$'
+
+  # as the Windows CI of a pull request, MSVC never asks the compiler
+  msvc:
+    name: MSVC, warnings as errors
+    runs-on: windows-2022
+    timeout-minutes: 330
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        repository: Dev10-sys/hpx
+        ref: compiler-task-sizes-check
+    - uses: lukka/get-cmake@v4.5.1
+    - name: Install dependencies
+      uses: ./.github/actions/setup-vcpkg
+    - name: Configure
+      shell: bash
+      run: |
+          cmake . -Bbuild -G'Visual Studio 17 2022' \
+              -DCMAKE_BUILD_TYPE=Release \
+              -DCMAKE_TOOLCHAIN_FILE='C:/projects/vcpkg/scripts/buildsystems/vcpkg.cmake' \
+              -DHPX_WITH_FETCH_ASIO=ON \
+              -DHPX_WITH_ASIO_TAG=asio-1-34-2 \
+              -DHPX_WITH_EXAMPLES=OFF \
+              -DHPX_WITH_TESTS=ON \
+              -DHPX_WITH_TESTS_HEADERS=ON \
+              -DHPX_WITH_TESTS_EXAMPLES=OFF \
+              -DHPX_WITH_DEPRECATION_WARNINGS=OFF \
+              -DHPX_WITH_COMPILER_WARNINGS_AS_ERRORS=ON \
+              -DHPX_WITH_TESTS_MAX_THREADS_PER_LOCALITY=4
+    - name: Build
+      shell: bash
+      run: |
+          cmake --build build --config Release \
+          --target tests.headers.modules.thread_support \
+          --target tests.headers.modules.threading_base \
+          --target task_sizes_compiler_test task_sizes_timed_test \
+          --target task_sizes_multi_call_test task_sizes_predicates_test \
+          --target sized_function_test for_loop_test foreach_test \
+          -- -maxcpucount:2 -verbosity:minimal -nologo
+    - name: Test
+      run: |
+          cd build
+          ctest --output-on-failure --build-config Release --tests-regex '\.(task_sizes_compiler|task_sizes_timed|task_sizes_multi_call|task_sizes_predicates|sized_function|for_loop|foreach)$'
