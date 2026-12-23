@@ -1,0 +1,338 @@
+# Copyright (c) 2026 Dev10-sys
+#
+# SPDX-License-Identifier: BSL-1.0
+# Distributed under the Boost Software License, Version 1.0. (See accompanying
+# file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+name: CI
+
+on:
+  push:
+  pull_request:
+  # every night with HPX master, to notice a change there that the plugin has to
+  # follow
+  schedule:
+    - cron: '17 3 * * *'
+  # to test with another HPX, for instance with a change it is waiting for
+  workflow_dispatch:
+    inputs:
+      hpx_repository:
+        description: The repository of the HPX to test with
+        default: https://github.com/Dev10-sys/hpx.git
+      hpx_branch:
+        description: The branch of the HPX to test with
+        default: compiler-stack-sizes
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}-${{ inputs.hpx_branch }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# The HPX to test with: master, or the branch of a fork with a change to HPX
+# that the plugin needs while it is under review
+env:
+  HPX_REPOSITORY: ${{ inputs.hpx_repository || (github.event_name == 'schedule' && 'https://github.com/TheHPXProject/hpx.git') || 'https://github.com/Dev10-sys/hpx.git' }}
+  HPX_BRANCH: ${{ inputs.hpx_branch || (github.event_name == 'schedule' && 'master') || 'compiler-task-sizes-check' }}
+
+jobs:
+  # The checks of HPX's check-formatting workflow, with the tools of the same
+  # image
+  format:
+    runs-on: ubuntu-latest
+    container: stellargroup/build_env:17
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # the checkout belongs to another user than the container's
+      - name: Let git read the checkout
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - name: clang-format
+        run: |
+          clang-format-20 --version
+          git ls-files '*.cpp' '*.hpp' \
+            | xargs clang-format-20 --style=file --dry-run --Werror
+      - name: cmake-format
+        run: |
+          cmake-format --version
+          cmake-format --check $(git ls-files '*CMakeLists.txt' '*.cmake' '*.cmake.in')
+      - name: codespell
+        run: |
+          codespell --version
+          git ls-files ':!LICENSE_1_0.txt' ':!LICENSES' \
+            | xargs codespell --ignore-words tools/.codespell_whitelist
+
+  test:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        llvm: [23, 24]
+        os: [ubuntu-24.04]
+        include:
+          # on ARM the tests build for the host, with the costs of AArch64
+          - llvm: 23
+            os: ubuntu-24.04-arm
+    # 24 is LLVM's main branch, whose API may change under the plugin
+    continue-on-error: ${{ matrix.llvm == 24 }}
+    timeout-minutes: 90
+    env:
+      CC: clang-${{ matrix.llvm }}
+      CXX: clang++-${{ matrix.llvm }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install LLVM ${{ matrix.llvm }}
+        run: |
+          wget -q https://apt.llvm.org/llvm.sh
+          sudo bash llvm.sh ${{ matrix.llvm }}
+          # HPX's coroutines use Boost.Context on ARM
+          sudo apt-get install -y -q llvm-${{ matrix.llvm }}-dev \
+            llvm-${{ matrix.llvm }}-tools libhwloc-dev libboost-dev \
+            libboost-context-dev ninja-build
+
+      - name: The HPX commit to test with
+        id: hpx
+        run: |
+          sha=$(git ls-remote "$HPX_REPOSITORY" "refs/heads/$HPX_BRANCH" \
+            | cut -f1)
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+      - name: Cache HPX
+        id: cache
+        uses: actions/cache@v6
+        with:
+          path: ~/hpx
+          key: hpx-${{ steps.hpx.outputs.sha }}-clang-${{ matrix.llvm }}-${{ matrix.os }}
+
+      - name: Build HPX
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          git clone --filter=blob:none "$HPX_REPOSITORY" src
+          git -C src checkout ${{ steps.hpx.outputs.sha }}
+          cmake -S src -B hpx-build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX=$HOME/hpx \
+            -DHPX_WITH_DISTRIBUTED_RUNTIME=OFF -DHPX_WITH_NETWORKING=OFF \
+            -DHPX_WITH_EXAMPLES=OFF -DHPX_WITH_TESTS=OFF \
+            -DHPX_WITH_MALLOC=system -DHPX_WITH_FETCH_ASIO=ON
+          cmake --build hpx-build
+          cmake --install hpx-build
+
+      - name: Build
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DLLVM_DIR=/usr/lib/llvm-${{ matrix.llvm }}/lib/cmake/llvm \
+            -DHPX_DIR=$HOME/hpx/lib/cmake/HPX \
+            -DHPX_LLVM_PLUGINS_WITH_BENCHMARKS=ON \
+            -DHPX_LLVM_PLUGINS_WITH_WARNINGS_AS_ERRORS=ON
+          cmake --build build
+
+      - name: Test
+        run: |
+          grep HPX_LLVM_PLUGINS_HPX_ASKS_COMPILER: build/CMakeCache.txt
+          ctest --test-dir build --output-on-failure
+
+      - name: Install, and use the installed package
+        run: |
+          cmake --install build --prefix $HOME/plugins
+          cmake -S test/package -B package-build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$HOME/hpx;$HOME/plugins"
+          cmake --build package-build
+          package-build/use_package --hpx:threads=2
+
+  # The plugin built with AddressSanitizer and UndefinedBehaviorSanitizer,
+  # loaded into clang and opt with the sanitizer runtime preloaded.
+  sanitizers:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CC: clang-23
+      CXX: clang++-23
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install LLVM 23
+        run: |
+          wget -q https://apt.llvm.org/llvm.sh
+          sudo bash llvm.sh 23
+          sudo apt-get install -y -q llvm-23-dev llvm-23-tools ninja-build
+
+      - name: Build
+        run: |
+          flags="-fsanitize=address,undefined -fno-sanitize-recover=undefined"
+          flags="$flags -shared-libasan -fno-omit-frame-pointer"
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DLLVM_DIR=/usr/lib/llvm-23/lib/cmake/llvm \
+            -DHPX_LLVM_PLUGINS_WITH_WARNINGS_AS_ERRORS=ON \
+            -DCMAKE_CXX_FLAGS="$flags" \
+            -DCMAKE_MODULE_LINKER_FLAGS="-fsanitize=address,undefined -shared-libasan"
+          cmake --build build
+
+      - name: Test
+        run: |
+          export LD_PRELOAD=$(clang++-23 -print-file-name=libclang_rt.asan-x86_64.so)
+          export ASAN_OPTIONS=detect_leaks=0
+          export UBSAN_OPTIONS=print_stacktrace=1
+          ctest --test-dir build --output-on-failure
+
+  # HPX's own tests of the task sizes: with Clang, which asks the compiler for
+  # run times (HPX_COMPILER_ANNOTATIONS), and with GCC, which doesn't. Not with
+  # warnings as errors: HPX master has a warning of Clang 23 in a release build
+  # (main_thread_ok in fork_join_executor.hpp).
+  hpx-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        compiler: [clang-23, gcc-14]
+    steps:
+      - name: Install the compiler and HPX's dependencies
+        run: |
+          if [ "${{ matrix.compiler }}" = clang-23 ]; then
+            wget -q https://apt.llvm.org/llvm.sh
+            sudo bash llvm.sh 23
+            echo "CC=clang-23" >> "$GITHUB_ENV"
+            echo "CXX=clang++-23" >> "$GITHUB_ENV"
+          else
+            sudo apt-get update -q
+            sudo apt-get install -y -q g++-14
+            echo "CC=gcc-14" >> "$GITHUB_ENV"
+            echo "CXX=g++-14" >> "$GITHUB_ENV"
+          fi
+          sudo apt-get install -y -q libhwloc-dev libboost-dev ninja-build
+
+      - name: Build and run the tests
+        run: |
+          git clone --filter=blob:none --branch "$HPX_BRANCH" \
+            "$HPX_REPOSITORY" src
+          cmake -S src -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DHPX_WITH_DISTRIBUTED_RUNTIME=OFF -DHPX_WITH_NETWORKING=OFF \
+            -DHPX_WITH_EXAMPLES=OFF -DHPX_WITH_TESTS=ON \
+            -DHPX_WITH_TESTS_HEADERS=ON \
+            -DHPX_WITH_MALLOC=system -DHPX_WITH_FETCH_ASIO=ON
+          # each header of thread_support compiles on its own
+          cmake --build build --target tests.headers.modules.thread_support
+          tests="task_sizes_timed task_sizes_multi_call task_sizes_no_function
+            task_sizes_predicates sized_function timed_function
+            task_size_hint stack_sized_function with_annotations"
+          # the tests of the changes to HPX, if the HPX tested with has them
+          if [ -f src/libs/core/algorithms/tests/unit/task_sizes/task_sizes_compiler.cpp ]; then
+            tests="$tests task_sizes_compiler"
+          fi
+          if [ -f src/libs/core/threading_base/tests/unit/stack_size_compiler.cpp ]; then
+            tests="$tests stack_size_compiler"
+          fi
+          cmake --build build --target $(printf '%s_test ' $tests)
+          ctest --test-dir build --output-on-failure \
+            -R "\.($(echo $tests | tr ' ' '|'))$"
+
+  # macOS on Apple silicon, with Homebrew's LLVM, whose clang and opt link LLVM
+  # as a shared library and so can load the plugin. The lit tests run the
+  # x86-64 code they build with Rosetta. Homebrew no longer has a build of LLVM
+  # for Intel Macs, and building it there takes about six hours.
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install LLVM, HPX's dependencies and lit
+        run: |
+          # the runners don't update Homebrew, whose LLVM may be older
+          brew update -q
+          brew install llvm ninja hwloc boost
+          llvm=$(brew --prefix llvm)
+          echo "LLVM_PREFIX=$llvm" >> "$GITHUB_ENV"
+          echo "CC=$llvm/bin/clang" >> "$GITHUB_ENV"
+          echo "CXX=$llvm/bin/clang++" >> "$GITHUB_ENV"
+          python3 -m venv "$HOME/lit"
+          "$HOME/lit/bin/pip" install -q lit
+
+      - name: The HPX commit and the LLVM version to test with
+        id: hpx
+        run: |
+          sha=$(git ls-remote "$HPX_REPOSITORY" "refs/heads/$HPX_BRANCH" \
+            | cut -f1)
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "llvm=$("$LLVM_PREFIX/bin/llvm-config" --version)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache HPX
+        id: cache
+        uses: actions/cache@v6
+        with:
+          path: ~/hpx
+          key: hpx-${{ steps.hpx.outputs.sha }}-clang-${{ steps.hpx.outputs.llvm }}-macos-15
+
+      - name: Build HPX
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          git clone --filter=blob:none "$HPX_REPOSITORY" src
+          git -C src checkout ${{ steps.hpx.outputs.sha }}
+          # Apple's linker doesn't read the archives of LLVM's ar
+          cmake -S src -B hpx-build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_AR=/usr/bin/ar -DCMAKE_RANLIB=/usr/bin/ranlib \
+            -DCMAKE_INSTALL_PREFIX=$HOME/hpx \
+            -DHPX_WITH_DISTRIBUTED_RUNTIME=OFF -DHPX_WITH_NETWORKING=OFF \
+            -DHPX_WITH_EXAMPLES=OFF -DHPX_WITH_TESTS=OFF \
+            -DHPX_WITH_MALLOC=system -DHPX_WITH_FETCH_ASIO=ON
+          cmake --build hpx-build
+          cmake --install hpx-build
+
+      - name: Build
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DLLVM_DIR=$LLVM_PREFIX/lib/cmake/llvm \
+            -DHPX_DIR=$HOME/hpx/lib/cmake/HPX \
+            -DHPX_LLVM_PLUGINS_LIT=$HOME/lit/bin/lit \
+            -DHPX_LLVM_PLUGINS_WITH_WARNINGS_AS_ERRORS=ON
+          cmake --build build
+
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+
+  # Windows, with MSYS2's LLVM, whose clang and opt link LLVM as a DLL and so
+  # can load the plugin (those of the official releases for Windows can't).
+  # lit runs on a Windows Python: with MSYS2's, it builds paths that Windows
+  # can't open. HPX doesn't build with MSYS2's clang (libc++ on Windows threads)
+  # yet, so this job runs the lit tests only.
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: CLANG64
+          update: true
+          pacboy: >-
+            clang:p llvm:p llvm-tools:p lld:p cmake:p ninja:p
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install lit
+        shell: pwsh
+        run: |
+          python -m pip install -q lit
+          "LIT=$((Get-Command lit).Source)" >> $env:GITHUB_ENV
+
+      - name: Build
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DLLVM_DIR="$(cygpath -m /clang64/lib/cmake/llvm)" \
+            -DHPX_LLVM_PLUGINS_LIT="$(cygpath -m "$LIT")" \
+            -DHPX_LLVM_PLUGINS_WITH_WARNINGS_AS_ERRORS=ON
+          cmake --build build
+
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
