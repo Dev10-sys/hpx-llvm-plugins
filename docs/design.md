@@ -78,11 +78,16 @@ proposes that HPX asks itself, in a new header
 - `hpx::traits::detail::with_compiler_task_time<F, Args...>(given)` returns
   the size and time given by the traits, or, if there is neither, the
   estimate. It is used where HPX reads them together: the size of a call for
-  the algorithms (`task_size_of_call`), the size a loop is chunked by
-  (`with_task_size_of`), and the hint of a thread (`set_task_size`, used by
-  `hpx::post` and `hpx::async`). The algorithms give the types of the
-  elements, so generic functions are estimated as well. An element passed
-  through a projection has no such type, and is not used to ask.
+  the algorithms (`task_size_of_call`) and the hint of a thread
+  (`set_task_size`, used by `hpx::post` and `hpx::async`). The algorithms give
+  the types of the elements, so generic functions are estimated as well. An
+  element passed through a projection has no such type, and is not used to
+  ask.
+- The algorithms don't ask with the vectorizing policies (`par_simd`), whose
+  loops call the function with vector packs. The chunker doesn't ask either:
+  the function it is given runs a whole chunk, not an iteration.
+- A program that uses HPX as C++ modules gets no estimates, since the modules
+  are compiled without the macro.
 - Without the types of the arguments, a function is asked about with the
   parameters of its only call operator. An overloaded or generic call
   operator is never instantiated for that.
@@ -303,7 +308,10 @@ the time is a factor of 1.4 in the number of cores.
 - **The change to HPX is a proposal.** Without it, only wrapped functions are
   estimated, and generic lambdas only get a task size, since
   `get_task_time<F>` has no argument types. Where HPX asks, the macro, the
-  names and the places it asks at need to be agreed with its maintainers.
+  names and the places it asks at are being discussed with its maintainers
+  in [HPX#8879](https://github.com/TheHPXProject/hpx/pull/8879). The CI builds
+  and tests the plugin with HPX master every night, so that a change of HPX
+  that breaks it is noticed the next day.
 - **Arguments of a thread.** `set_task_size(hint, f)` doesn't get the types
   of the arguments `hpx::post(f, x)` passes, so `f` is asked about with the
   parameters of its only call operator, and a generic or overloaded `f` is

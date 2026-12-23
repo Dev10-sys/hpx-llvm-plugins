@@ -40,6 +40,29 @@ if(HPX_FOUND)
   set_source_files_properties(
     inferred_task_loops.cpp PROPERTIES OBJECT_DEPENDS ${HPX_TASK_SIZE_PLUGIN}
   )
+
+  # HPX's algorithms with hpx::execution::par, without and with the plugin
+  add_executable(algorithms_par algorithms_par.cpp)
+  add_executable(algorithms_par_plugin algorithms_par.cpp)
+  foreach(target algorithms_par algorithms_par_plugin)
+    target_link_libraries(${target} PRIVATE HPX::hpx)
+    set_target_properties(
+      ${target}
+      PROPERTIES CXX_STANDARD 20
+                 CXX_VISIBILITY_PRESET default
+                 VISIBILITY_INLINES_HIDDEN OFF
+    )
+  endforeach()
+  target_compile_definitions(
+    algorithms_par_plugin PRIVATE HPX_COMPILER_ANNOTATIONS
+  )
+  target_compile_options(
+    algorithms_par_plugin PRIVATE -fpass-plugin=${HPX_TASK_SIZE_PLUGIN}
+  )
+  add_dependencies(algorithms_par_plugin hpx_task_size)
+  set_source_files_properties(
+    algorithms_par.cpp PROPERTIES OBJECT_DEPENDS ${HPX_TASK_SIZE_PLUGIN}
+  )
 else()
-  message(STATUS "HPX not found (set HPX_DIR): skipping inferred_task_loops")
+  message(STATUS "HPX not found (set HPX_DIR): skipping the loop benchmarks")
 endif()

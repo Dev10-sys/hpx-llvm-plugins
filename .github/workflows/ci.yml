@@ -9,6 +9,10 @@ name: CI
 on:
   push:
   pull_request:
+  # every night with HPX master, to notice a change there that the plugin has to
+  # follow
+  schedule:
+    - cron: '17 3 * * *'
   # to test with another HPX, for instance with a change it is waiting for
   workflow_dispatch:
     inputs:
@@ -29,8 +33,8 @@ concurrency:
 # The HPX to test with: master, or the branch of a fork with a change to HPX
 # that the plugin needs while it is under review
 env:
-  HPX_REPOSITORY: ${{ inputs.hpx_repository || 'https://github.com/Dev10-sys/hpx.git' }}
-  HPX_BRANCH: ${{ inputs.hpx_branch || 'compiler-stack-sizes' }}
+  HPX_REPOSITORY: ${{ inputs.hpx_repository || (github.event_name == 'schedule' && 'https://github.com/TheHPXProject/hpx.git') || 'https://github.com/Dev10-sys/hpx.git' }}
+  HPX_BRANCH: ${{ inputs.hpx_branch || (github.event_name == 'schedule' && 'master') || 'compiler-task-sizes-check' }}
 
 jobs:
   # The checks of HPX's check-formatting workflow, with the tools of the same
