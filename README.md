@@ -300,6 +300,28 @@ estimate gives, and the step is slower than without it. The time of the bytes
 makes the steps of 1000 elements 1.5 to 2.2 times faster, and those of 10000
 as fast as without an estimate.
 
+### With a profile
+
+`bench/counted_loops.cpp` has three loops whose bodies loop over a length known
+only at run time. They were built with the profile of a run, without and with
+the plugin. The table shows the median time with plain `par` on 4 threads of
+the machine above, from 24 pairs of runs, and the 95% interval of the change:
+
+| Body | Inner length | n | Without | With the plugin | Change |
+|---|---:|---:|---:|---:|---:|
+| Matrix row times vector | 100 | 100 | 4.5 us | 4.8 us | +5 to +9% |
+| Matrix row times vector | 100 | 1000 | 24.0 us | 25.1 us | 0 to +3% |
+| Matrix row times vector | 1000 | 1000 | 332 us | 320 us | -9 to -1% |
+| Sum of a row | 100 | 100 | 4.5 us | 5.0 us | +5 to +9% |
+| Sum of a row | 100 | 1000 | 25.8 us | 26.7 us | -1 to +5% |
+| Sum of a row | 1000 | 1000 | 331 us | 322 us | -7 to -2% |
+| Steps of a Mandelbrot point | 100 | 100 | 7.5 us | 7.4 us | 0 to +7% |
+| Steps of a Mandelbrot point | 100 | 1000 | 55.5 us | 52.2 us | -12 to -1% |
+| Steps of a Mandelbrot point | 1000 | 1000 | 532 us | 455 us | -18 to -8% |
+
+The estimate helps the longer loops, most of all the one whose calls take
+different times. Loops of 4 to 8 microseconds are 5 to 8% slower.
+
 ## Tests with applications
 
 The plugin was used with two HPX applications, with their loop bodies
@@ -408,7 +430,8 @@ CMake options:
 - `HPX_LLVM_PLUGINS_WITH_TESTS`: build the tests (Default=ON). The tests that
   use HPX are only built if HPX is found.
 - `HPX_LLVM_PLUGINS_WITH_BENCHMARKS`: build the benchmarks (Default=OFF).
-  `inferred_task_loops` is only built if HPX is found.
+  All but `estimate_accuracy` are only built if HPX is found. Building
+  `counted_loops_profile` runs `counted_loops_count` for its profile.
 - `HPX_LLVM_PLUGINS_WITH_WARNINGS_AS_ERRORS`: turn the compiler's warnings
   for the plugin into errors (Default=OFF, ON in the CI).
 - `HPX_LLVM_PLUGINS_LIT`: the `lit` to run the tests with, if CMake does not
