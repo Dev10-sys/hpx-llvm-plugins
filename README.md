@@ -113,7 +113,8 @@ details.
 No estimate is computed, and the task size stays unknown, if the function
 
 - contains a loop whose trip count is neither constant nor bounded by a
-  constant (`i < n` has no bound, `i < n && i < 16` is bounded by 16),
+  constant (`i < n` has no bound, `i < n && i < 16` is bounded by 16), unless
+  a profile counted its iterations (see below),
 - contains a loop with more than one entry,
 - calls a function that is not defined in the same translation unit, or that
   may be replaced at link time (a weak function),
@@ -126,11 +127,38 @@ No estimate is computed, and the task size stays unknown, if the function
   cycles or a few hundred, depending on whether the data is in the cache. It
   is estimated if the array is a global or local array of at most 32 KiB
   whose length is known (not `extern int table[];`), or if the offsets span
-  at most 32 KiB (`v[x & 63]`). An offset or a stride read from memory counts
-  as well, such as a captured `n` in `m[i * n + j]`.
+  at most 32 KiB (`v[x & 63]`). The rows of a matrix are estimated as well:
+  `m[i * n + j]` in a loop over `j` with a captured `n`.
 
 A plain function pointer, `inferred_task(&f)`, is called through the pointer
 and has no estimate, while `inferred_task([](double& x) { f(x); })` has one.
+
+### Loops whose length is known only at run time
+
+For these loops the plugin reads the number of iterations from a profile.
+Build the program once to count them and once with the profile:
+
+```cmake
+add_executable(app_count app.cpp)
+target_link_libraries(
+  app_count PRIVATE HPX::hpx HPXLLVMPlugins::count_iterations
+)
+
+add_executable(app app.cpp)
+target_link_libraries(app PRIVATE HPX::hpx HPXLLVMPlugins::task_size)
+target_compile_options(app PRIVATE -fprofile-instr-use=app.profdata)
+```
+
+and run the first one in between, with the lengths the program normally has:
+
+```
+LLVM_PROFILE_FILE=app.profraw ./app_count
+llvm-profdata merge app.profraw -o app.profdata
+```
+
+Without CMake, the flags that count are `-fprofile-instr-generate
+-fprofile-update=atomic`. See [test/package](test/package) for a complete
+example.
 
 ### How a function is proven never to suspend
 
@@ -331,7 +359,8 @@ the comparison of the output files matched in every run.
   Debian and Ubuntu)
 - Clang of the same LLVM version, to compile code with the plugin
 - For the tests, `lit`, `FileCheck` and `not` (`llvm-23-tools` on Debian and
-  Ubuntu; elsewhere `pip install lit`)
+  Ubuntu; elsewhere `pip install lit`), and the profile library of
+  compiler-rt for the test that uses a profile, which is skipped without it
 - HPX master from 2026-11-27 or newer, for `inferred_task.hpp` and the HPX
   tests (no HPX release has `hpx::traits::get_task_time` yet)
 

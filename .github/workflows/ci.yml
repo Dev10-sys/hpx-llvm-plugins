@@ -143,6 +143,7 @@ jobs:
             -DCMAKE_PREFIX_PATH="$HOME/hpx;$HOME/plugins"
           cmake --build package-build
           package-build/use_package --hpx:threads=2
+          package-build/use_profile --hpx:threads=2
 
   # The plugin built with AddressSanitizer and UndefinedBehaviorSanitizer,
   # loaded into clang and opt with the sanitizer runtime preloaded.

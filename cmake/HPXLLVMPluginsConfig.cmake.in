@@ -52,4 +52,18 @@ if(NOT TARGET HPXLLVMPlugins::task_size)
   unset(_hpx_llvm_plugins_major)
 endif()
 
+# HPXLLVMPlugins::count_iterations builds a program that counts how often its
+# loops iterate, for the profile the plugin reads. The threads of HPX update the
+# same counters, so the updates have to be atomic.
+if(NOT TARGET HPXLLVMPlugins::count_iterations)
+  add_library(HPXLLVMPlugins::count_iterations INTERFACE IMPORTED)
+  set_target_properties(
+    HPXLLVMPlugins::count_iterations
+    PROPERTIES INTERFACE_COMPILE_OPTIONS
+               "-fprofile-instr-generate;-fprofile-update=atomic"
+               INTERFACE_LINK_OPTIONS "-fprofile-instr-generate"
+               INTERFACE_INCLUDE_DIRECTORIES "${HPXLLVMPlugins_INCLUDE_DIR}"
+  )
+endif()
+
 check_required_components(HPXLLVMPlugins)

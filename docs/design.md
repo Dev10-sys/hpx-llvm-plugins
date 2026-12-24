@@ -196,6 +196,18 @@ The estimate is computed in cycles and multiplied by the duration of a cycle
   [HPX#8270](https://github.com/TheHPXProject/hpx/pull/8270), one core too
   many costs a loop a fraction of a microsecond, while too few cores for data
   written by other cores can make it two to five times slower.
+- If the module was compiled with the counts of a run
+  (`-fprofile-instr-use`, `-fprofile-use`), `BlockFrequencyInfo` has the
+  average number of iterations instead of a guess, and a loop without a
+  constant trip count is not rescaled. Every branch that may leave the loop
+  needs a count for that, other than to code that cannot return. The threads
+  of HPX share the counters, so `HPXLLVMPlugins::count_iterations` makes their
+  updates atomic. `-fprofile-use` also needs `-mllvm -disable-preinline`:
+  LLVM adds its counters after it has inlined small functions, and the function
+  of a probe would have none.
+- `__builtin_expect` and `[[likely]]` give a branch weights as well, 2000 to 1,
+  which are no counts. LLVM drops that distinction when it rotates a loop, so
+  `mark_expected_loops` marks these loops before inlining.
 - A call costs the estimate of the callee if the callee is defined in the
   module and cannot be replaced at link time. Calls to math functions of the
   C library use costs from a table (measured for `sqrt`, `exp`, `log`, `sin`
@@ -208,7 +220,7 @@ The estimate is computed in cycles and multiplied by the duration of a cycle
   `std::vector::at` and every `throw` would prevent an estimate, as they call
   functions that are not in the module.
 
-There is no estimate if a loop has neither a trip count nor a bound, or if it
+There is no estimate if a loop has no trip count, counts or bound, or if it
 has more than one entry (`LoopInfo` does not recognize such a loop, so there
 is no trip count, only the guess of `BlockFrequencyInfo`). There is also no
 estimate if the function calls code that is not in the module, calls through
@@ -230,10 +242,13 @@ with the plugin before this rule). An
 address is computed from loaded data if the offset from its base pointer
 (`ScalarEvolution`) contains a value that is loaded or returned by a call.
 Loading the base pointer itself, as `v[i]` does for a `std::vector`, is fine.
-An offset or a stride read from memory counts as loaded data, such as a
-captured `n` in `m[i * n + j]`, since the captures of a lambda are loaded
-from the closure.
-Two cases are still estimated, since their data stays in the L1 cache: the
+The captures of a lambda are loaded too, from its closure, but they are the
+same for every call. `m[i * n + j]` with a captured `n` is therefore estimated
+in a loop over `j`, which reads a row of the matrix, but not in a loop over
+`i`, where each element is in another cache line. `captured_values` follows the
+function object, the first argument of the probe, into the functions it is
+passed to, and takes a value that the code may change as loaded data.
+Two more cases are estimated, since their data stays in the L1 cache: the
 array is a global or a local variable of at most 32 KiB, or the offsets span
 at most 32 KiB, as for `v[x & 63]`. An array declared without its length
 (`extern int table[];`) has the type of an empty array in the module, so its
@@ -371,18 +386,13 @@ In the order in which they would help most, from the measurements above:
    time of the operations of a vectorized call as well, from the costs the
    target gives the vector instructions (`TargetTransformInfo` with vector
    types), or the bytes alone would hide compute bound bodies.
-2. **Profile data.** A loop without a trip count or a bound gets no
-   estimate. With `-fprofile-use` the block frequencies come from measured
-   counts (`Function::getEntryCount`), and the average trip count of such a
-   loop is known from them. Using it only for functions with profile data
-   keeps the rule that a guess is worse than no estimate.
-3. **Functions of HPX that never suspend.** The proof stops at every call
+2. **Functions of HPX that never suspend.** The proof stops at every call
    into the HPX library. HPX could mark the functions that don't suspend
    (`hpx::get_worker_thread_num`, the allocators, the parts of the
    algorithms that only compute) with `[[clang::annotate(...)]]`, which the
    plugin reads from `llvm.global.annotations`. The promise is then made and
    kept next to the function it is about.
-4. **The arguments of a thread.** `hpx::post(f, x)` and `hpx::async(f, x)`
+3. **The arguments of a thread.** `hpx::post(f, x)` and `hpx::async(f, x)`
    know the types of their arguments; passing them to `set_task_size` would
    give generic and overloaded functions an estimate there, as the algorithms
    do and as `hpx::post` does for the stack size.
