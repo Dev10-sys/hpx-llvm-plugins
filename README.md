@@ -300,6 +300,32 @@ estimate gives, and the step is slower than without it. The time of the bytes
 makes the steps of 1000 elements 1.5 to 2.2 times faster, and those of 10000
 as fast as without an estimate.
 
+### With the profile of a run
+
+`bench/counted_loops.cpp` runs three loops with plain `par` whose bodies loop
+over a length known only at run time: a matrix times a vector, the sum of each
+row of a `std::vector<std::vector<double>>`, and the steps until a point
+leaves the Mandelbrot set. The table shows the median time with 4 threads on
+the machine above under WSL 1, from nine interleaved runs, built with the
+profile of a run with the same lengths, without and with the plugin:
+
+| Body | Inner length | n | Estimate | Without | With the plugin |
+|---|---:|---:|---:|---:|---:|
+| Matrix row times vector | 100 | 1000 | none | 23.3 us | 23.7 us |
+| Matrix row times vector | 1000 | 1000 | none | 330 us | 328 us |
+| Sum of a row | 100 | 1000 | 135 ns | 25.7 us | 26.3 us |
+| Sum of a row | 1000 | 1000 | 1334 ns | 327 us | 321 us |
+| Steps of a point | 100 | 1000 | 270 ns | 57.6 us | 49.3 us |
+| Steps of a point | 1000 | 1000 | 2227 ns | 534 us | 435 us |
+
+- The loop over the points, whose calls take very different times, is 14% and
+  18% faster.
+- The sums take as long as without the plugin. For 100 rows of 100, and 1000
+  rows of 20, all three loops differ by 12% or less, and so does the matrix,
+  which has no estimate: that is the variation of the machine.
+- The matrix row has no estimate with the profile either, because its address
+  `i * inner` is computed from a captured length (see above).
+
 ## Tests with applications
 
 The plugin was used with two HPX applications, with their loop bodies
@@ -408,7 +434,8 @@ CMake options:
 - `HPX_LLVM_PLUGINS_WITH_TESTS`: build the tests (Default=ON). The tests that
   use HPX are only built if HPX is found.
 - `HPX_LLVM_PLUGINS_WITH_BENCHMARKS`: build the benchmarks (Default=OFF).
-  `inferred_task_loops` is only built if HPX is found.
+  All but `estimate_accuracy` are only built if HPX is found. Building
+  `counted_loops_profile` runs `counted_loops_count` for its profile.
 - `HPX_LLVM_PLUGINS_WITH_WARNINGS_AS_ERRORS`: turn the compiler's warnings
   for the plugin into errors (Default=OFF, ON in the CI).
 - `HPX_LLVM_PLUGINS_LIT`: the `lit` to run the tests with, if CMake does not

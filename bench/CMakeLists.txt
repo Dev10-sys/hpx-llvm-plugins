@@ -63,6 +63,52 @@ if(HPX_FOUND)
   set_source_files_properties(
     algorithms_par.cpp PROPERTIES OBJECT_DEPENDS ${HPX_TASK_SIZE_PLUGIN}
   )
+
+  # Loops whose body loops over a length known only at run time, without the
+  # plugin and with the plugin and the profile of a run
+  add_executable(counted_loops counted_loops.cpp)
+  add_executable(counted_loops_count counted_loops.cpp)
+  add_executable(counted_loops_profile counted_loops.cpp)
+  foreach(target counted_loops counted_loops_count counted_loops_profile)
+    target_link_libraries(${target} PRIVATE HPX::hpx)
+    set_target_properties(
+      ${target}
+      PROPERTIES CXX_STANDARD 20
+                 CXX_VISIBILITY_PRESET default
+                 VISIBILITY_INLINES_HIDDEN OFF
+    )
+  endforeach()
+  # the threads of HPX count in the same counters
+  target_compile_options(
+    counted_loops_count PRIVATE -fprofile-instr-generate
+                                -fprofile-update=atomic
+  )
+  target_link_options(counted_loops_count PRIVATE -fprofile-instr-generate)
+
+  find_program(
+    HPX_LLVM_PLUGINS_PROFDATA
+    NAMES llvm-profdata
+    HINTS ${LLVM_TOOLS_BINARY_DIR} REQUIRED
+    NO_DEFAULT_PATH
+  )
+  set(profile ${CMAKE_CURRENT_BINARY_DIR}/counted_loops.profdata)
+  add_custom_command(
+    OUTPUT ${profile}
+    COMMAND ${CMAKE_COMMAND} -E env LLVM_PROFILE_FILE=${profile}.raw
+            $<TARGET_FILE:counted_loops_count>
+    COMMAND ${HPX_LLVM_PLUGINS_PROFDATA} merge ${profile}.raw -o ${profile}
+    DEPENDS counted_loops_count
+    VERBATIM
+  )
+  add_custom_target(counted_loops_profdata DEPENDS ${profile})
+  add_dependencies(counted_loops_profile hpx_task_size counted_loops_profdata)
+  target_compile_definitions(
+    counted_loops_profile PRIVATE HPX_COMPILER_ANNOTATIONS
+  )
+  target_compile_options(
+    counted_loops_profile PRIVATE -fpass-plugin=${HPX_TASK_SIZE_PLUGIN}
+                                  -fprofile-instr-use=${profile}
+  )
 else()
   message(STATUS "HPX not found (set HPX_DIR): skipping the loop benchmarks")
 endif()
