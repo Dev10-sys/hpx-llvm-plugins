@@ -133,7 +133,7 @@ jobs:
       - name: Test
         run: |
           grep HPX_LLVM_PLUGINS_HPX_ASKS_COMPILER: build/CMakeCache.txt
-          ctest --test-dir build --output-on-failure
+          ctest --test-dir build --verbose
 
       - name: Install, and use the installed package
         run: |
@@ -178,7 +178,7 @@ jobs:
           export LD_PRELOAD=$(clang++-23 -print-file-name=libclang_rt.asan-x86_64.so)
           export ASAN_OPTIONS=detect_leaks=0
           export UBSAN_OPTIONS=print_stacktrace=1
-          ctest --test-dir build --output-on-failure
+          ctest --test-dir build --verbose
 
   # HPX's own tests of the task sizes: with Clang, which asks the compiler for
   # run times (HPX_COMPILER_ANNOTATIONS), and with GCC, which doesn't. Not with
@@ -294,7 +294,7 @@ jobs:
           cmake --build build
 
       - name: Test
-        run: ctest --test-dir build --output-on-failure
+        run: ctest --test-dir build --verbose
 
   # Windows, with MSYS2's LLVM, whose clang and opt link LLVM as a DLL and so
   # can load the plugin (those of the official releases for Windows can't).
@@ -336,4 +336,4 @@ jobs:
           cmake --build build
 
       - name: Test
-        run: ctest --test-dir build --output-on-failure
+        run: ctest --test-dir build --verbose
