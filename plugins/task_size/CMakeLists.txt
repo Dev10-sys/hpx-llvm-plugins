@@ -8,8 +8,13 @@
 # opt that loads it.
 add_library(
   hpx_task_size MODULE
-  fold_task_time_queries.cpp library_functions.cpp mark_expected_loops.cpp
-  plugin.cpp suspension_analysis.cpp task_time_estimator.cpp
+  captured_values.cpp
+  fold_task_time_queries.cpp
+  library_functions.cpp
+  mark_expected_loops.cpp
+  plugin.cpp
+  suspension_analysis.cpp
+  task_time_estimator.cpp
 )
 set_target_properties(
   hpx_task_size PROPERTIES PREFIX "" LIBRARY_OUTPUT_DIRECTORY

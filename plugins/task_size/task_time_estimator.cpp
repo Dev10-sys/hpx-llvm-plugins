@@ -5,6 +5,7 @@
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 #include "task_time_estimator.hpp"
+#include "captured_values.hpp"
 #include "library_functions.hpp"
 #include "mark_expected_loops.hpp"
 
@@ -14,6 +15,7 @@
 #include <llvm/ADT/STLExtras.h>
 #include <llvm/ADT/SmallPtrSet.h>
 #include <llvm/ADT/SmallVector.h>
+#include <llvm/Analysis/AliasAnalysis.h>
 #include <llvm/Analysis/BlockFrequencyInfo.h>
 #include <llvm/Analysis/BranchProbabilityInfo.h>
 #include <llvm/Analysis/CFG.h>
@@ -88,15 +90,17 @@ namespace hpx::llvm_plugins {
         }
 
         // Whether v is computed from a value that is loaded from memory or
-        // returned by a call.
-        bool depends_on_data(llvm::Value const* v)
+        // returned by a call, other than the captured ones if they are given.
+        bool depends_on_data(
+            llvm::Value const* v, captured_values* captures = nullptr)
         {
             llvm::SmallPtrSet<llvm::Value const*, 16> seen;
             llvm::SmallVector<llvm::Value const*, 16> pending = {v};
             while (!pending.empty())
             {
                 llvm::Value const* const value = pending.pop_back_val();
-                if (!seen.insert(value).second)
+                if (!seen.insert(value).second ||
+                    (captures != nullptr && captures->contains(value)))
                 {
                     continue;
                 }
@@ -161,13 +165,36 @@ namespace hpx::llvm_plugins {
             return std::nullopt;
         }
 
+        bool depends_on_data(
+            llvm::SCEV const* s, captured_values* captures = nullptr)
+        {
+            return llvm::SCEVExprContains(s, [&](llvm::SCEV const* part) {
+                auto const* u = llvm::dyn_cast<llvm::SCEVUnknown>(part);
+                return u != nullptr && depends_on_data(u->getValue(), captures);
+            });
+        }
+
+        // Whether the offsets of an access in the loop l advance by a constant
+        // from a start that depends on captured values, but on no other data:
+        // m[i * n + j] in a loop over j, a row of a matrix.
+        bool runs_along_row(llvm::SCEV const* offset, llvm::Loop const* l,
+            llvm::ScalarEvolution& scev, captured_values& captures)
+        {
+            auto const* rec = llvm::dyn_cast<llvm::SCEVAddRecExpr>(offset);
+            return rec != nullptr && rec->getLoop() == l &&
+                llvm::isa<llvm::SCEVConstant>(rec->getStepRecurrence(scev)) &&
+                !depends_on_data(offset, &captures);
+        }
+
         // Whether inst reads or writes memory at an address computed from
         // data it loads (a gather or a scatter, v[index[i]]), other than in a
-        // table or a range of offsets small enough to stay in the cache. Such
-        // an access costs a few cycles or a few hundred, depending on where
-        // the data is, which the costs of the target don't model.
+        // table or a range of offsets small enough to stay in the cache, or
+        // along a row of a matrix. Such an access costs a few cycles or a few
+        // hundred, depending on where the data is, which the costs of the
+        // target don't model.
         bool accesses_memory_by_data(llvm::Instruction const& inst,
-            llvm::ScalarEvolution& scev, llvm::DataLayout const& dl)
+            llvm::ScalarEvolution& scev, llvm::LoopInfo const& loops,
+            captured_values& captures, llvm::DataLayout const& dl)
         {
             llvm::Value const* const pointer = accessed_address(inst);
             if (pointer == nullptr)
@@ -176,12 +203,9 @@ namespace hpx::llvm_plugins {
             }
             llvm::SCEV const* const offset = scev.removePointerBase(
                 scev.getSCEV(const_cast<llvm::Value*>(pointer)));
-            bool const indexed_by_data =
-                llvm::SCEVExprContains(offset, [](llvm::SCEV const* s) {
-                    auto const* u = llvm::dyn_cast<llvm::SCEVUnknown>(s);
-                    return u != nullptr && depends_on_data(u->getValue());
-                });
-            if (!indexed_by_data)
+            if (!depends_on_data(offset) ||
+                runs_along_row(
+                    offset, loops.getLoopFor(inst.getParent()), scev, captures))
             {
                 return false;
             }
@@ -475,26 +499,33 @@ namespace hpx::llvm_plugins {
         }
     }    // namespace
 
-    task_time_estimate task_time_estimator::estimate(llvm::Function& f)
+    task_time_estimate task_time_estimator::estimate(llvm::Function& probe)
     {
+        return estimate(probe, function_object_of_probe(probe));
+    }
+
+    task_time_estimate task_time_estimator::estimate(
+        llvm::Function& f, captured_values::argument_set const objects)
+    {
+        std::pair const key(&f, objects);
         std::size_t const depth_left = max_call_depth - in_progress_.size();
-        if (auto const it = cache_.find(&f); it != cache_.end() &&
+        if (auto const it = cache_.find(key); it != cache_.end() &&
             (!it->second.time.too_deep || depth_left <= it->second.depth_left))
         {
             return it->second.time;
         }
 
         in_progress_.insert(&f);
-        task_time_estimate result = compute(f);
+        task_time_estimate result = compute(f, objects);
         in_progress_.erase(&f);
 
-        cache_.insert_or_assign(&f, cached_estimate{result, depth_left});
+        cache_.insert_or_assign(key, cached_estimate{result, depth_left});
         return result;
     }
 
     task_time_estimate task_time_estimator::call_cycles(
         llvm::CallBase const& call, llvm::TargetTransformInfo const& tti,
-        llvm::TargetLibraryInfo const& tli)
+        llvm::TargetLibraryInfo const& tli, captured_values& captures)
     {
         if (call.isInlineAsm())
         {
@@ -584,7 +615,8 @@ namespace hpx::llvm_plugins {
             return time;
         }
 
-        task_time_estimate const callee_time = estimate(*callee);
+        task_time_estimate const callee_time =
+            estimate(*callee, captures.objects_of(call));
         if (!callee_time.known())
         {
             task_time_estimate time =
@@ -604,7 +636,8 @@ namespace hpx::llvm_plugins {
         return known(callee_time.cycles + overhead.cycles);
     }
 
-    task_time_estimate task_time_estimator::compute(llvm::Function& f)
+    task_time_estimate task_time_estimator::compute(
+        llvm::Function& f, captured_values::argument_set const objects)
     {
         if (f.isDeclaration())
         {
@@ -618,6 +651,8 @@ namespace hpx::llvm_plugins {
         auto const& bfi = fam_.getResult<llvm::BlockFrequencyAnalysis>(f);
         auto const& bpi = fam_.getResult<llvm::BranchProbabilityAnalysis>(f);
         llvm::DataLayout const& dl = f.getParent()->getDataLayout();
+        captured_values captures(
+            f, objects, fam_.getResult<llvm::AAManager>(f));
 
         double const entry =
             static_cast<double>(bfi.getEntryFreq().getFrequency());
@@ -728,7 +763,7 @@ namespace hpx::llvm_plugins {
 
             for (llvm::Instruction const& inst : block)
             {
-                if (accesses_memory_by_data(inst, scev, dl))
+                if (accesses_memory_by_data(inst, scev, loops, captures, dl))
                 {
                     return unknown("accesses memory at addresses computed from "
                                    "data it loads, whose cost depends on the "
@@ -738,7 +773,7 @@ namespace hpx::llvm_plugins {
 
                 auto const* call = llvm::dyn_cast<llvm::CallBase>(&inst);
                 task_time_estimate const time = call != nullptr ?
-                    call_cycles(*call, tti, tli) :
+                    call_cycles(*call, tti, tli, captures) :
                     instruction_cycles(tti, inst);
                 if (!time.known())
                 {

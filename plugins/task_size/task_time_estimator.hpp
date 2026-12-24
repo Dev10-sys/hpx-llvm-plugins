@@ -6,6 +6,8 @@
 
 #pragma once
 
+#include "captured_values.hpp"
+
 #include <llvm/ADT/DenseMap.h>
 #include <llvm/ADT/SmallPtrSet.h>
 #include <llvm/IR/DebugLoc.h>
@@ -13,6 +15,7 @@
 
 #include <cstddef>
 #include <string>
+#include <utility>
 
 namespace llvm {
     class CallBase;
@@ -62,8 +65,9 @@ namespace hpx::llvm_plugins {
     // of the C library), calls through a pointer, recurses, contains inline
     // assembly, never returns, copies a number of bytes known only at run
     // time, or accesses memory at addresses computed from data it loads
-    // (v[index[i]]): a guess would be worse than nothing, as HPX treats an
-    // unknown size as no hint at all.
+    // (v[index[i]]), other than along a row of a matrix whose length is
+    // captured: a guess would be worse than nothing, as HPX treats an unknown
+    // size as no hint at all.
     class task_time_estimator
     {
     public:
@@ -76,13 +80,17 @@ namespace hpx::llvm_plugins {
         {
         }
 
-        [[nodiscard]] task_time_estimate estimate(llvm::Function& f);
+        [[nodiscard]] task_time_estimate estimate(llvm::Function& probe);
 
     private:
-        [[nodiscard]] task_time_estimate compute(llvm::Function& f);
+        // objects: the arguments of f that point to the function object
+        [[nodiscard]] task_time_estimate estimate(
+            llvm::Function& f, captured_values::argument_set objects);
+        [[nodiscard]] task_time_estimate compute(
+            llvm::Function& f, captured_values::argument_set objects);
         [[nodiscard]] task_time_estimate call_cycles(llvm::CallBase const& call,
             llvm::TargetTransformInfo const& tti,
-            llvm::TargetLibraryInfo const& tli);
+            llvm::TargetLibraryInfo const& tli, captured_values& captures);
 
         // An estimate cut short by the depth of the calls holds for the
         // depth it was computed with, and for any smaller one.
@@ -94,7 +102,10 @@ namespace hpx::llvm_plugins {
 
         llvm::FunctionAnalysisManager& fam_;
         bool has_profile_;
-        llvm::DenseMap<llvm::Function const*, cached_estimate> cache_;
+        llvm::DenseMap<
+            std::pair<llvm::Function const*, captured_values::argument_set>,
+            cached_estimate>
+            cache_;
         llvm::SmallPtrSet<llvm::Function const*, 8> in_progress_;
     };
 
