@@ -12,6 +12,7 @@
 #include <llvm/ADT/SmallPtrSet.h>
 #include <llvm/ADT/SmallVector.h>
 #include <llvm/Analysis/OptimizationRemarkEmitter.h>
+#include <llvm/Analysis/ProfileSummaryInfo.h>
 #include <llvm/Demangle/Demangle.h>
 #include <llvm/IR/Constants.h>
 #include <llvm/IR/DebugInfoMetadata.h>
@@ -453,7 +454,9 @@ namespace hpx::llvm_plugins {
         // All answers first: replacing a query changes the function that
         // contains it, which may itself be asked about (a task that runs an
         // algorithm on another task).
-        task_time_estimator estimator(fam);
+        task_time_estimator estimator(fam,
+            mam.getResult<llvm::ProfileSummaryAnalysis>(m)
+                .hasInstrumentationProfile());
         llvm::SmallVector<folded_query, 16> queries;
         for (auto const& [call, probe] :
             calls_of(m.getFunction(task_time_query_name)))

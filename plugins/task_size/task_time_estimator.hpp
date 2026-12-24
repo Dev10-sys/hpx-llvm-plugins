@@ -51,12 +51,13 @@ namespace hpx::llvm_plugins {
     // the target gives each instruction (TargetTransformInfo, reciprocal
     // throughput), weighted by how often the instruction runs. Branches are
     // weighted by their probabilities (BlockFrequencyInfo), loops by their
-    // trip counts or, failing that, the bounds of their trip counts
-    // (ScalarEvolution), and calls by the estimate of the callee. The code
-    // that can't return (a throw, a failed bounds check) doesn't count.
+    // trip counts or, failing that, the average of the iterations that a
+    // profile counted, or the bounds of their trip counts (ScalarEvolution),
+    // and calls by the estimate of the callee. The code that can't return (a
+    // throw, a failed bounds check) doesn't count.
     //
-    // There is no estimate for a function that loops without a trip count
-    // or a bound for it, has a loop with more than one entry, calls a
+    // There is no estimate for a function that loops without a trip count,
+    // counts or a bound, has a loop with more than one entry, calls a
     // function whose code isn't in the module (other than the math functions
     // of the C library), calls through a pointer, recurses, contains inline
     // assembly, never returns, copies a number of bytes known only at run
@@ -66,8 +67,12 @@ namespace hpx::llvm_plugins {
     class task_time_estimator
     {
     public:
-        explicit task_time_estimator(llvm::FunctionAnalysisManager& fam)
+        // has_profile: whether the module was compiled with the counts of a
+        // run of the program (-fprofile-instr-use, -fprofile-use)
+        task_time_estimator(
+            llvm::FunctionAnalysisManager& fam, bool has_profile)
           : fam_(fam)
+          , has_profile_(has_profile)
         {
         }
 
@@ -88,6 +93,7 @@ namespace hpx::llvm_plugins {
         };
 
         llvm::FunctionAnalysisManager& fam_;
+        bool has_profile_;
         llvm::DenseMap<llvm::Function const*, cached_estimate> cache_;
         llvm::SmallPtrSet<llvm::Function const*, 8> in_progress_;
     };
