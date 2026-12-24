@@ -5,6 +5,7 @@
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 #include "fold_task_time_queries.hpp"
+#include "mark_expected_loops.hpp"
 
 #include <llvm/ADT/ArrayRef.h>
 #include <llvm/ADT/STLExtras.h>
@@ -55,6 +56,13 @@ namespace {
                 }
                 passes.addPass(hpx::llvm_plugins::fold_task_time_queries());
                 return true;
+            });
+
+        // Before inlining and the optimizations of loops.
+        builder.registerPipelineEarlySimplificationEPCallback(
+            [](llvm::ModulePassManager& passes, llvm::OptimizationLevel,
+                llvm::ThinOrFullLTOPhase) {
+                passes.addPass(hpx::llvm_plugins::mark_expected_loops());
             });
 
         // In the default pipelines the queries are folded after inlining and

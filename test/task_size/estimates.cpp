@@ -98,6 +98,13 @@ int main()
     CHECK(t_n == 0);
     CHECK_BETWEEN(1, t_at_most_16, t_100);
 
+    // __builtin_expect doesn't say how often a loop iterates
+    auto loop_expected = [](double* x, int n) {
+        for (int i = 0; __builtin_expect(i < n, 1); ++i)
+            x[i] = 2.0 * x[i] + 1.0;
+    };
+    CHECK((task_time_of<double*, int>(loop_expected)) == 0);
+
     // a branch costs what it costs times how likely it is
     auto maybe_loop = [](double* x, bool b) {
         if (b)

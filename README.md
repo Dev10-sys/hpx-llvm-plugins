@@ -113,7 +113,8 @@ details.
 No estimate is computed, and the task size stays unknown, if the function
 
 - contains a loop whose trip count is neither constant nor bounded by a
-  constant (`i < n` has no bound, `i < n && i < 16` is bounded by 16),
+  constant (`i < n` has no bound, `i < n && i < 16` is bounded by 16), unless
+  a profile counted its iterations (see below),
 - contains a loop with more than one entry,
 - calls a function that is not defined in the same translation unit, or that
   may be replaced at link time (a weak function),
@@ -131,6 +132,33 @@ No estimate is computed, and the task size stays unknown, if the function
 
 A plain function pointer, `inferred_task(&f)`, is called through the pointer
 and has no estimate, while `inferred_task([](double& x) { f(x); })` has one.
+
+### Loops whose length is known only at run time
+
+The plugin gets the average number of iterations of such a loop from the
+profile of a run of the program:
+
+```
+clang++ -std=c++20 -O2 -fprofile-instr-generate -fprofile-update=atomic \
+    app.cpp -o app_count ...
+LLVM_PROFILE_FILE=app.profraw ./app_count
+llvm-profdata merge app.profraw -o app.profdata
+clang++ -std=c++20 -O2 -fprofile-instr-use=app.profdata \
+    -DHPX_COMPILER_ANNOTATIONS -fpass-plugin=<build_dir>/lib/hpx_task_size.so \
+    app.cpp -o app ...
+```
+
+- `-fprofile-update=atomic` is needed if more than one thread runs the loops.
+  Without it the threads lose counts: with 4 threads, a loop of 1000
+  iterations was counted as one of 284. Counting takes much longer with it, so
+  the run can also use one thread (`--hpx:threads=1`) without the flag.
+- The estimate is the one for the lengths of that run. Use a run with the
+  lengths the program normally has.
+- A loop that didn't run has no counts, and is treated as without a profile.
+- `-fprofile-generate` and `-fprofile-use` work as well if
+  `-mllvm -disable-preinline` is given to both. Otherwise LLVM inlines small
+  functions before it adds the counters, and the plugin finds no counts for
+  them.
 
 ### How a function is proven never to suspend
 
@@ -331,7 +359,8 @@ the comparison of the output files matched in every run.
   Debian and Ubuntu)
 - Clang of the same LLVM version, to compile code with the plugin
 - For the tests, `lit`, `FileCheck` and `not` (`llvm-23-tools` on Debian and
-  Ubuntu; elsewhere `pip install lit`)
+  Ubuntu; elsewhere `pip install lit`), and the profile library of
+  compiler-rt for the test that uses a profile, which is skipped without it
 - HPX master from 2026-11-27 or newer, for `inferred_task.hpp` and the HPX
   tests (no HPX release has `hpx::traits::get_task_time` yet)
 

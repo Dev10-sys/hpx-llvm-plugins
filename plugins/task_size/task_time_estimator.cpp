@@ -6,6 +6,7 @@
 
 #include "task_time_estimator.hpp"
 #include "library_functions.hpp"
+#include "mark_expected_loops.hpp"
 
 #include <llvm/ADT/APInt.h>
 #include <llvm/ADT/DenseMap.h>
@@ -34,6 +35,7 @@
 #include <llvm/IR/IntrinsicInst.h>
 #include <llvm/IR/Intrinsics.h>
 #include <llvm/IR/Module.h>
+#include <llvm/IR/ProfDataUtils.h>
 #include <llvm/Support/Casting.h>
 
 #include <algorithm>
@@ -417,6 +419,32 @@ namespace hpx::llvm_plugins {
             return static_cast<std::uint64_t>(*bound) + 1;
         }
 
+        // Whether the profile of a module with counts has them for l, so that
+        // BlockFrequencyInfo gives the average of its iterations and not a
+        // guess: every branch that may leave the loop has weights, other than
+        // to code that can't return.
+        bool has_counted_iterations(llvm::Loop const& l,
+            llvm::SmallPtrSetImpl<llvm::BasicBlock const*> const& returning)
+        {
+            if (is_expected_loop(l))
+            {
+                return false;
+            }
+
+            llvm::SmallVector<llvm::BasicBlock*, 4> exiting;
+            l.getExitingBlocks(exiting);
+            return llvm::all_of(exiting, [&](llvm::BasicBlock const* block) {
+                llvm::Instruction const& branch = *block->getTerminator();
+                return (llvm::hasValidBranchWeightMD(branch) &&
+                           !llvm::hasBranchWeightOrigin(branch)) ||
+                    llvm::none_of(llvm::successors(block),
+                        [&](llvm::BasicBlock const* next) {
+                            return !l.contains(next) &&
+                                returning.contains(next);
+                        });
+            });
+        }
+
         // The run time of the math function of the C library that call, an
         // intrinsic, stands for (llvm.sin for sin), for each element of a
         // vector.
@@ -644,7 +672,8 @@ namespace hpx::llvm_plugins {
         // probabilities of its branches. Each loop that is entered gets the
         // factor that turns that guess into its trip count, or the bound of
         // its trip count if the count itself isn't constant (an upper bound,
-        // as too few cores for a loop cost far more than too many).
+        // as too few cores for a loop cost far more than too many). With the
+        // counts of a profile there is nothing to correct.
         llvm::DenseMap<llvm::Loop const*, double> loop_scale;
         for (llvm::Loop* l : loops.getLoopsInPreorder())
         {
@@ -654,6 +683,12 @@ namespace hpx::llvm_plugins {
             }
             double const guessed = estimated_iterations(bfi, bpi, *l);
             if (guessed <= 0.0)
+            {
+                continue;
+            }
+
+            if (has_profile_ && scev.getSmallConstantTripCount(l) == 0 &&
+                has_counted_iterations(*l, returning))
             {
                 continue;
             }

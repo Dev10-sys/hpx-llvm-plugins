@@ -196,6 +196,18 @@ The estimate is computed in cycles and multiplied by the duration of a cycle
   [HPX#8270](https://github.com/TheHPXProject/hpx/pull/8270), one core too
   many costs a loop a fraction of a microsecond, while too few cores for data
   written by other cores can make it two to five times slower.
+- If the module was compiled with the counts of a run
+  (`-fprofile-instr-use`, `-fprofile-use`), `BlockFrequencyInfo` has the
+  average number of iterations instead of a guess, and a loop without a
+  constant trip count is not rescaled. Every branch that may leave the loop
+  needs a count for that, other than to code that cannot return. The counts
+  are used before an upper bound, which they are never above.
+  Branches also have weights from `__builtin_expect` and `[[likely]]`, 2000 to
+  1, which say nothing about the number of iterations. LLVM marks them as such,
+  but computes new weights without the mark when it rotates a loop. A first
+  pass (`mark_expected_loops`) therefore marks these loops before inlining and
+  the loop optimizations. Without it, a loop that never ran was estimated at
+  2000 iterations.
 - A call costs the estimate of the callee if the callee is defined in the
   module and cannot be replaced at link time. Calls to math functions of the
   C library use costs from a table (measured for `sqrt`, `exp`, `log`, `sin`
@@ -208,7 +220,7 @@ The estimate is computed in cycles and multiplied by the duration of a cycle
   `std::vector::at` and every `throw` would prevent an estimate, as they call
   functions that are not in the module.
 
-There is no estimate if a loop has neither a trip count nor a bound, or if it
+There is no estimate if a loop has no trip count, counts or bound, or if it
 has more than one entry (`LoopInfo` does not recognize such a loop, so there
 is no trip count, only the guess of `BlockFrequencyInfo`). There is also no
 estimate if the function calls code that is not in the module, calls through
@@ -371,11 +383,13 @@ In the order in which they would help most, from the measurements above:
    time of the operations of a vectorized call as well, from the costs the
    target gives the vector instructions (`TargetTransformInfo` with vector
    types), or the bytes alone would hide compute bound bodies.
-2. **Profile data.** A loop without a trip count or a bound gets no
-   estimate. With `-fprofile-use` the block frequencies come from measured
-   counts (`Function::getEntryCount`), and the average trip count of such a
-   loop is known from them. Using it only for functions with profile data
-   keeps the rule that a guess is worse than no estimate.
+2. **The captures of a lambda.** With a profile, most loops over a length
+   known at run time have an estimate, but not a loop over a row of a matrix,
+   `m[i * n + j]` with a captured `n`: the plugin can't tell `n` from an index
+   that is loaded for each element. A value loaded from the function object
+   itself is the same for every call, so such an address advances regularly.
+   The plugin has to follow the function object from the probe into the
+   functions that aren't inlined for that.
 3. **Functions of HPX that never suspend.** The proof stops at every call
    into the HPX library. HPX could mark the functions that don't suspend
    (`hpx::get_worker_thread_num`, the allocators, the parts of the
