@@ -44,19 +44,21 @@ namespace {
     }
 
     // What the algorithms read before they run a loop body. An HPX that asks
-    // the compiler itself needs to know the policy as well.
+    // with the types of the arguments needs to know the policy as well.
     template <typename... Args, typename F>
     hpx::threads::task_size_and_time call_of(F const& f)
     {
         namespace pd = hpx::parallel::detail;
-        if constexpr (requires { pd::task_size_of_call<Args...>(f); })
-        {
-            return pd::task_size_of_call<Args...>(f);
-        }
-        else
+        if constexpr (requires {
+                          sizeof(hpx::traits::get_task_timing_for<F*, Args...>);
+                      })
         {
             return pd::task_size_of_call<hpx::execution::parallel_policy,
                 Args...>(f);
+        }
+        else
+        {
+            return pd::task_size_of_call<Args...>(f);
         }
     }
 

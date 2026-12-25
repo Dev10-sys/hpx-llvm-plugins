@@ -21,7 +21,8 @@ a function it
 - estimates the execution time of a call, and provides the estimate to HPX
   as a task size and a time, and
 - proves that a call never suspends the HPX thread that runs it, so that the
-  thread needs no stack of its own (`thread_stacksize::nostack`).
+  thread needs no stack of its own (`thread_stacksize::nostack`). HPX does not
+  ask for this yet.
 
 This is the information a user can otherwise give by hand with
 `hpx::nano_task(f)`, `hpx::with_task_size<hpx::task_size::medium>(f)`,
@@ -33,15 +34,18 @@ a parallel algorithm runs and how the work is split into chunks.
 
 There are two ways to get the plugin's answers to HPX.
 
-### With an HPX that asks the compiler
+### With the functions as they are
 
-An HPX with the change in the branch `compiler-task-sizes` of
-[Dev10-sys/hpx](https://github.com/Dev10-sys/hpx/tree/compiler-task-sizes)
-([HPX#8879](https://github.com/TheHPXProject/hpx/pull/8879), not merged yet)
-asks the compiler itself when the program defines `HPX_COMPILER_ANNOTATIONS`.
-Every function that HPX's algorithms, `hpx::post` and `hpx::async` run without
-a size or a time of its own gets the estimate, generic lambdas included, since
-the algorithms pass the types of the elements:
+An HPX with the change in
+[HPX#8879](https://github.com/TheHPXProject/hpx/pull/8879) (branch
+`compiler-task-sizes` of
+[Dev10-sys/hpx](https://github.com/Dev10-sys/hpx/tree/compiler-task-sizes),
+not merged yet) asks a function for its timing with the types of the
+arguments it is called with, through the trait
+`hpx::traits::get_task_timing_for<F, Args...>`. The header
+`hpx/compiler/task_timing.hpp` specializes this trait with the estimates of the
+plugin. Every function that a parallel algorithm calls without a size or a
+time of its own then gets the estimate, generic lambdas included:
 
 ```cpp
 hpx::for_each(policy, v.begin(), v.end(),
@@ -49,18 +53,20 @@ hpx::for_each(policy, v.begin(), v.end(),
 ```
 
 ```
-clang++ -std=c++20 -O2 -DHPX_COMPILER_ANNOTATIONS \
+clang++ -std=c++20 -O2 -I<plugin_dir>/include \
+    -include hpx/compiler/task_timing.hpp \
     -fpass-plugin=<build_dir>/lib/hpx_task_size.so app.cpp ...
 ```
 
-The CMake target `HPXLLVMPlugins::task_size` (see below) adds both flags.
-Give them to every source file of a program: the templates of HPX that ask
-the compiler are instantiated differently without the macro, and the linker
-keeps one of them, so that a source file compiled without it may lose the
-estimates of another.
-With the branch `compiler-stack-sizes`, `hpx::post` also runs a function
-without a stack if the plugin proves that its thread never suspends, where the
-default stack would be used.
+The CMake target `HPXLLVMPlugins::task_size` (see below) adds these flags.
+Give them to every source file of a program: the header changes what a
+template of HPX does for a function, and the linker keeps one instance of it,
+so that a source file compiled without the header may lose the estimates of
+another.
+
+HPX doesn't ask a function that it calls with vector packs (`par_simd`) or
+that runs a whole chunk of a loop, and it asks only for the functions of the
+parallel algorithms. For `hpx::post` and `hpx::async`, use `inferred_task`.
 
 ### With inferred_task
 
@@ -238,7 +244,7 @@ high than too low, which is intentional (see [docs/design.md](docs/design.md)).
 `hpx::timed_task(body, t)` (timed), where `t` is the time of a call measured
 on one core before. Each loop runs many times in the same process. The table
 shows the median time of a loop with 8 threads on the machine above, under
-WSL 1, from two runs, with the branch `compiler-annotations` (HPX master of
+WSL 1, from two runs, with the first version of HPX#8879 (HPX master of
 2026-12-19, where `par` chunks by task size itself and runs on the suspending
 fork-join executor):
 
@@ -272,17 +278,19 @@ fork-join executor):
 - For 10^6 elements, and for the inner loop over 10000 elements, the times
   varied more between runs than between `par`, inferred and timed.
 
-### With the HPX that asks the compiler
+### With the functions as they are
+
+These numbers are from the first version of HPX#8879, which asked the plugin
+itself.
 
 A step of a heat equation, a `for_loop` over a three point stencil and a
 `transform` that copies the result back, both with generic lambdas and plain
-`par`, was built against the branch `compiler-annotations` (HPX master of
-2026-12-19), once with `HPXLLVMPlugins::task_size` and once without. To see
-what a time computed from the bytes of an element would do, a third build gives
-both bodies 1 ns by hand with `hpx::timed_task` (16 bytes read and written at
-16 bytes per ns). The table shows the median time of a step with 4 threads,
-from six interleaved runs (three for the third build) on the machine above
-under WSL 1:
+`par`, was built against this version (HPX master of 2026-12-19), once with
+`HPXLLVMPlugins::task_size` and once without. To see what a time computed from
+the bytes of an element would do, a third build gives both bodies 1 ns by hand
+with `hpx::timed_task` (16 bytes read and written at 16 bytes per ns). The
+table shows the median time of a step with 4 threads, from six interleaved runs
+(three for the third build) on the machine above under WSL 1:
 
 | n | With the plugin | Without | 1 ns by hand |
 |---:|---:|---:|---:|
@@ -339,10 +347,10 @@ The examples time a single call of their algorithms right after HPX has
 started. For 1000 terms, that time varied from run to run between 0.7 and
 64 ms for the original program, and between 0.2 and 34 ms with the changed
 policy compiled without the plugin, so the examples cannot show the effect
-of the estimate. Built unchanged against the branch `compiler-annotations`,
-with only `-DHPX_COMPILER_ANNOTATIONS` and the plugin added to the flags, the
-Taylor body gets the same estimate of 61.6 ns, the Mandelbrot loop the same
-remark, and the results are again the same as without the plugin.
+of the estimate. Built unchanged against the first version of HPX#8879, with
+only flags added, the Taylor body gets the same estimate of 61.6 ns, the
+Mandelbrot loop the same remark, and the results are again the same as without
+the plugin.
 
 [Octo-Tiger](https://github.com/STEllAR-GROUP/octotiger) uses HPX's parallel
 algorithms only in the five `for_loop`s of its legacy gravity kernels
@@ -450,10 +458,11 @@ target_link_libraries(app PRIVATE HPX::hpx HPXLLVMPlugins::task_size)
 ```
 
 and `-DCMAKE_PREFIX_PATH=<prefix>`. The target `HPXLLVMPlugins::task_size`
-adds the include directory, and `-fpass-plugin` and `HPX_COMPILER_ANNOTATIONS`
-if the C++ compiler is the Clang of the LLVM version the plugin was built
-with. With any other compiler it prints a warning and adds only the include
-directory, so that `inferred_task(f)` behaves like `f`.
+adds the include directory. If the C++ compiler is the Clang of the LLVM
+version the plugin was built with, it loads the plugin as well
+(`-fpass-plugin`) and includes `hpx/compiler/task_timing.hpp` in every C++ file
+(`-include`). With any other compiler it prints a warning, and
+`inferred_task(f)` behaves like `f`.
 
 ## Known issues and limitations
 
@@ -462,10 +471,11 @@ directory, so that `inferred_task(f)` behaves like `f`.
   argument types: an execution time can only be estimated for functions with
   a single, non-template call operator, and generic lambdas only get a task
   size.
-- `hpx::post` and `hpx::async` ask about the function they are given with the
-  parameters of its only call operator: a generic or overloaded function
-  gets no estimate there, since HPX doesn't pass the types of the arguments
-  (`hpx::post(f, x)`).
+- HPX passes the outer indices of `for_each_index` as lvalues. The plugin
+  can't tell them from the elements of a range, so a function that addresses
+  memory with them, as `m[i * n + j]`, has no estimate.
+- HPX doesn't use the proof that a function never suspends yet.
+- The headers have not been tested with HPX built as C++ modules.
 - The estimate assumes that loads and stores hit the L1 cache, other than
   those at addresses computed from loaded data.
 - A good estimate does not always make a loop faster: how many cores a loop

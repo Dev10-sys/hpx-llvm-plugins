@@ -11,8 +11,7 @@
 //
 //   counted_loops          without the plugin
 //   counted_loops_count    with the counters of clang, for the profile
-//   counted_loops_profile  with the plugin, HPX_COMPILER_ANNOTATIONS and the
-//                          profile
+//   counted_loops_profile  with the plugin, task_timing.hpp and the profile
 //
 // The arguments are the inner and the outer length, 1000 and 1000 by default.
 // The estimates are for the lengths the profile was made with, which CMake

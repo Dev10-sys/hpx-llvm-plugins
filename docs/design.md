@@ -67,44 +67,39 @@ Some details:
 
 ## Asking from HPX
 
-A wrapper is needed only because HPX does not ask. The branch
-`compiler-annotations` of [Dev10-sys/hpx](https://github.com/Dev10-sys/hpx)
-proposes that HPX asks itself, in a new header
-`hpx/thread_support/compiler_annotations.hpp`, when the program defines
-`HPX_COMPILER_ANNOTATIONS` and is compiled by Clang:
+A wrapper is needed only because `get_task_time<F>` doesn't know the types of
+the arguments. [HPX#8879](https://github.com/TheHPXProject/hpx/pull/8879) adds
+a trait that does, `hpx::traits::get_task_timing_for<F, Args...>`. By default
+it returns what the other traits give for the function, as a
+`task_size_and_time`, and the algorithms look it up with the types they call
+the function with. HPX knows nothing about the plugin.
 
-- The header defines the weak queries and the probe, the same as
-  `inferred_task.hpp` does, which then leaves the query to HPX.
-- `hpx::traits::detail::with_compiler_task_time<F, Args...>(given)` returns
-  the size and time given by the traits, or, if there is neither, the
-  estimate. It is used where HPX reads them together: the size of a call for
-  the algorithms (`task_size_of_call`) and the hint of a thread
-  (`set_task_size`, used by `hpx::post` and `hpx::async`). The algorithms give
-  the types of the elements, so generic functions are estimated as well. An
-  element passed through a projection has no such type, and is not used to
-  ask.
-- The algorithms don't ask with the vectorizing policies (`par_simd`), whose
-  loops call the function with vector packs. The chunker doesn't ask either:
-  the function it is given runs a whole chunk, not an iteration.
-- A program that uses HPX as C++ modules gets no estimates, since the modules
-  are compiled without the macro.
-- Without the types of the arguments, a function is asked about with the
-  parameters of its only call operator. An overloaded or generic call
-  operator is never instantiated for that.
+`hpx/compiler/task_timing.hpp` specializes the trait for all functions:
+
+- It returns the size, the time and the bytes given by the other traits or, if
+  there are none of them, the estimate for a call with these arguments. The
+  query and the probe are those of `inferred_task`.
+- The specialization leaves out qualified types and wrappers
+  (`hpx::traits::wrapping_function`), for which HPX looks up the function
+  inside.
 - The builtin operations (`std::plus<>`, ...) are left out, as in
   `inferred_task`.
-- Without the macro, or with another compiler, the code is the same as
-  before.
-- The macro changes what HPX's templates do, so a program should define it
-  for all of its source files. A template instantiated for the same types in
-  a file with the macro and in one without it has two definitions, of which
-  the linker keeps one: either answer is valid, but the estimates of the
-  other file may be lost.
-
-HPX's unit tests `task_sizes_compiler` and `stack_size_compiler` replace the
-plugin by a strong definition of the query in another translation unit, which
-the linker takes over the weak one, so that HPX's CI checks the code without
-the plugin.
+- HPX doesn't look the trait up where the types are not those of a call: with
+  the vectorizing policies (`par_simd`) and for functions marked with
+  `hpx::simd_safe`, which may be called with vector packs, for an element
+  passed through a projection, and in the chunker, whose function runs a whole
+  chunk.
+- `for_loop` over indices asks with a value of the index type, so that the
+  index is a parameter of the probe and not data it loads. This matters for
+  `v[i]`, which would otherwise be an access at an address computed from
+  loaded data (see [below](#computing-the-estimate)).
+- The specialization has to be visible where a template of HPX is
+  instantiated, which is why the CMake target includes the header in every
+  source file. A template instantiated for the same types in a file without
+  the header has another definition, of which the linker keeps one: either
+  answer is valid, but the estimates of the other file may be lost.
+- An HPX without the trait doesn't use the specialization. The header declares
+  the trait itself, so that it compiles with such an HPX too.
 
 ## Stack sizes
 
@@ -129,21 +124,11 @@ makes the answer "may suspend". The global `operator new` may be replaced at
 link time as well, by a program's own; the analysis assumes that it doesn't
 suspend.
 
-In HPX, `set_stack_size(stack_size, f)` gives a function without a stack size
-of its own no stack if the compiler proved that it never suspends and the
-given stack size is the default one. A larger stack was asked for on purpose,
-and `current` is a choice of the caller; both are kept. `hpx::post` calls it
-since [HPX#8513](https://github.com/TheHPXProject/hpx/pull/8513). A thread
-that runs code of its own after the function (`hpx::thread`,
-`run_as_hpx_thread`) calls `set_stack_size_keep_stack`, which doesn't ask the
-compiler.
-
-The thread does more than call the function: it calls it as an rvalue, and it
-destroys the function and the arguments it stores. A destructor can suspend
-too, for instance that of a captured `hpx::jthread`, which joins. The probe
-does all of that, with the types of the arguments that `hpx::post` passes to
-`set_stack_size`. A function that takes arguments isn't asked about without
-their types.
+HPX doesn't ask this query yet. A proof for the call alone would not be
+enough: the thread calls the function as an rvalue, and it destroys the
+function and the arguments it stores. A destructor can suspend too, for
+instance that of a captured `hpx::jthread`, which joins. The probe has to do
+all of that, with the types of the arguments the thread stores.
 
 ## Precedence
 

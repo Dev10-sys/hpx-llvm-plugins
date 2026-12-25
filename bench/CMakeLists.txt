@@ -53,11 +53,12 @@ if(HPX_FOUND)
                  VISIBILITY_INLINES_HIDDEN OFF
     )
   endforeach()
-  target_compile_definitions(
-    algorithms_par_plugin PRIVATE HPX_COMPILER_ANNOTATIONS
+  target_include_directories(
+    algorithms_par_plugin PRIVATE ${PROJECT_SOURCE_DIR}/include
   )
   target_compile_options(
-    algorithms_par_plugin PRIVATE -fpass-plugin=${HPX_TASK_SIZE_PLUGIN}
+    algorithms_par_plugin PRIVATE "SHELL:-include hpx/compiler/task_timing.hpp"
+                                  -fpass-plugin=${HPX_TASK_SIZE_PLUGIN}
   )
   add_dependencies(algorithms_par_plugin hpx_task_size)
   set_source_files_properties(
@@ -102,12 +103,14 @@ if(HPX_FOUND)
   )
   add_custom_target(counted_loops_profdata DEPENDS ${profile})
   add_dependencies(counted_loops_profile hpx_task_size counted_loops_profdata)
-  target_compile_definitions(
-    counted_loops_profile PRIVATE HPX_COMPILER_ANNOTATIONS
+  target_include_directories(
+    counted_loops_profile PRIVATE ${PROJECT_SOURCE_DIR}/include
   )
   target_compile_options(
-    counted_loops_profile PRIVATE -fpass-plugin=${HPX_TASK_SIZE_PLUGIN}
-                                  -fprofile-instr-use=${profile}
+    counted_loops_profile
+    PRIVATE "SHELL:-include hpx/compiler/task_timing.hpp"
+            -fpass-plugin=${HPX_TASK_SIZE_PLUGIN}
+            -fprofile-instr-use=${profile}
   )
 else()
   message(STATUS "HPX not found (set HPX_DIR): skipping the loop benchmarks")

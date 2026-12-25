@@ -16,12 +16,14 @@
 /// A size or a run time the user gives always wins over the estimate:
 /// inferred_task(nano_task(f)) is a nano task whatever the compiler estimates.
 ///
-/// An HPX that asks the compiler itself (compiled with
-/// HPX_COMPILER_ANNOTATIONS, which the CMake target HPXLLVMPlugins::task_size
-/// defines) estimates the functions it runs without the wrapper. The wrapper
-/// is for an HPX that doesn't, and it works with both.
+/// The functions given to HPX's parallel algorithms are estimated without the
+/// wrapper if hpx/compiler/task_timing.hpp is included. The wrapper is for an
+/// HPX that doesn't ask with the types of the arguments yet, for single
+/// functions, and for hpx::post and hpx::async.
 
 #pragma once
+
+#include <hpx/compiler/detail/task_time_query.hpp>
 
 #include <hpx/config.hpp>
 #include <hpx/modules/algorithms.hpp>
@@ -33,25 +35,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <type_traits>
-
-#if defined(__clang__) && !defined(_MSC_VER) &&                                \
-    !defined(HPX_COMPILER_NO_TASK_TIME_QUERIES)
-#define HPX_COMPILER_HAVE_TASK_TIME_QUERIES
-#endif
-
-// The query the plugin replaces: the run time of one call of the given probe
-// in picoseconds, 0 if there is no estimate. This definition is what runs if
-// the plugin is not loaded. It is weak so that the optimizer can't look into
-// it and fold the calls to 0 before the plugin gets to see them. An HPX that
-// queries the compiler itself (HPX_COMPILER_ANNOTATIONS) defines it already.
-#if defined(HPX_COMPILER_HAVE_TASK_TIME_QUERIES) &&                            \
-    !defined(HPX_HAVE_COMPILER_ANNOTATIONS)
-extern "C" __attribute__((weak)) std::int64_t hpx_task_time_ps_v1(
-    void (*)()) noexcept
-{
-    return 0;
-}
-#endif
 
 namespace hpx::compiler {
 
@@ -98,50 +81,10 @@ namespace hpx::compiler {
 
 namespace hpx::compiler::detail {
 
-    // The function the plugin estimates: one call of f with arguments of the
-    // types Args. It returns the result, so that the optimizer keeps the work
-    // that produces it. It is never called.
-    template <typename F, typename... Args>
-    decltype(auto) task_time_probe(F f, Args... args)
-    {
-        return HPX_INVOKE(HPX_FORWARD(F, f), HPX_FORWARD(Args, args)...);
-    }
-
     template <typename T>
     inline constexpr bool is_unknown_argument_v =
         std::is_same_v<std::remove_cvref_t<T>,
             hpx::parallel::detail::unknown_task_size_argument>;
-
-    // The estimated run time of a call of f with arguments of the types
-    // Args, 0 if there is none. An argument passed through a projection has
-    // no known type and is not used to instantiate f: a generic f would fail
-    // to compile with it.
-    template <typename F, typename... Args>
-    [[nodiscard]] std::int64_t estimated_time_for() noexcept
-    {
-#if defined(HPX_COMPILER_HAVE_TASK_TIME_QUERIES)
-        if constexpr ((is_unknown_argument_v<Args> || ...))
-        {
-            return 0;
-        }
-        else if constexpr (std::is_invocable_v<F&, Args...>)
-        {
-            return hpx_task_time_ps_v1(
-                reinterpret_cast<void (*)()>(&task_time_probe<F&, Args...>));
-        }
-        else if constexpr (std::is_invocable_v<F const&, Args...>)
-        {
-            return hpx_task_time_ps_v1(reinterpret_cast<void (*)()>(
-                &task_time_probe<F const&, Args...>));
-        }
-        else
-        {
-            return 0;
-        }
-#else
-        return 0;
-#endif
-    }
 
     // The parameters of the only call operator of F, for a run time that is
     // read without the types of the arguments (see estimated_time_of).
@@ -233,25 +176,6 @@ namespace hpx::compiler::detail {
             return 0;
         }
     }
-
-    // The function objects of the library's builtin operations keep the
-    // run time HPX derives from the bytes they read and write.
-    template <typename F>
-    inline constexpr bool is_library_operation_v =
-        hpx::traits::is_transparent_builtin_operation<F>::value ||
-        hpx::traits::is_typed_builtin_operation<F>::value ||
-        hpx::traits::is_memory_bound_builtin_operation<F>::value;
-
-    [[nodiscard]] inline hpx::threads::task_size size_of_time(
-        std::int64_t const ps) noexcept
-    {
-        if (ps <= 0)
-        {
-            return hpx::threads::task_size::unknown;
-        }
-        return hpx::threads::task_size_of_duration(
-            hpx::chrono::picoseconds(ps));
-    }
 }    // namespace hpx::compiler::detail
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -301,8 +225,11 @@ struct hpx::traits::get_task_size_for<hpx::compiler::inferred_function<F>,
         {
             return size;
         }
-        if constexpr (hpx::compiler::detail::is_library_operation_v<F>)
+        if constexpr (hpx::compiler::detail::is_library_operation_v<F> ||
+            (hpx::compiler::detail::is_unknown_argument_v<Args> || ...))
         {
+            // an argument passed through a projection has no known type and
+            // is not used to instantiate f
             return threads::task_size::unknown;
         }
         else
@@ -310,6 +237,19 @@ struct hpx::traits::get_task_size_for<hpx::compiler::inferred_function<F>,
             return hpx::compiler::detail::size_of_time(
                 hpx::compiler::detail::estimated_time_for<F, Args...>());
         }
+    }
+};
+
+// Where HPX asks with the types of the arguments, the estimate is a time for
+// a generic function as well.
+template <typename F, typename... Args>
+struct hpx::traits::get_task_timing_for<hpx::compiler::inferred_function<F>,
+    Args...>
+{
+    [[nodiscard]] static threads::task_size_and_time call(
+        hpx::compiler::inferred_function<F> const& f) noexcept
+    {
+        return hpx::compiler::detail::timing_for<F, Args...>(f.f);
     }
 };
 

@@ -8,7 +8,7 @@
 // them that knows nothing about task sizes. The program is built twice:
 //
 //   algorithms_par         without the plugin
-//   algorithms_par_plugin  with the plugin and HPX_COMPILER_ANNOTATIONS
+//   algorithms_par_plugin  with the plugin and task_timing.hpp
 //
 // It prints the median time in microseconds for each algorithm and length.
 // Without the plugin it also prints the time with the bytes of an iteration
@@ -34,7 +34,7 @@
 
 namespace {
 
-#if defined(HPX_COMPILER_ANNOTATIONS)
+#if defined(HPX_COMPILER_HAVE_TASK_TIME_QUERIES)
     constexpr char const* variant = "plugin";
 #else
     constexpr char const* variant = "par";
@@ -84,7 +84,7 @@ namespace {
         Body const& body, Loop&& loop)
     {
         report(name, n, variant, [&] { loop(body); });
-#if !defined(HPX_COMPILER_ANNOTATIONS)
+#if !defined(HPX_COMPILER_HAVE_TASK_TIME_QUERIES)
         if (bytes != 0)
         {
             auto const sized = hpx::threads::detail::with_task_size(

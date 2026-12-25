@@ -4,32 +4,24 @@
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-// The answers of the plugin without inferred_task. Built with the plugin and
-// HPX_COMPILER_ANNOTATIONS against an HPX that asks the compiler itself, the
-// functions HPX runs without a size or a time get the plugin's estimate,
-// generic ones included, and, if that HPX asks for stack sizes as well
-// (HPX_TEST_STACK_SIZES), the ones the plugin proves never to suspend no
-// stack. Sizes, times and stack sizes given by the user win, and
+// The estimates of the plugin without inferred_task. Built with the plugin and
+// hpx/compiler/task_timing.hpp, which the compiler includes, against an HPX
+// that asks for the timing with the types of the arguments. The functions given
+// to the parallel algorithms without a size or a time then get the plugin's
+// estimate, generic ones included. Sizes and times given by the user win, and
 // inferred_task works in the same program.
-
 #include <hpx/algorithm.hpp>
 #include <hpx/execution.hpp>
 #include <hpx/functional.hpp>
-#include <hpx/future.hpp>
 #include <hpx/init.hpp>
-#include <hpx/latch.hpp>
 #include <hpx/modules/testing.hpp>
 #include <hpx/modules/threading_base.hpp>
-#include <hpx/mutex.hpp>
-#include <hpx/thread.hpp>
 
 #include <hpx/compiler/inferred_task.hpp>
 
-#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <functional>
-#include <mutex>
 #include <numeric>
 #include <type_traits>
 #include <vector>
@@ -77,11 +69,39 @@ namespace {
             hpx::traits::get_task_time<
                 std::decay_t<decltype(iterations)>>::call(iterations)
                 .count());
+    }
 
-        // what hpx::post stores in the hint of the thread
-        hpx::threads::thread_schedule_hint hint;
-        hpx::threads::detail::set_task_size(hint, [] { return 6 * 7; });
-        HPX_TEST(hint.task_size() == task_size::nano);
+    // The vectorizing policies call the function with vector packs, and an
+    // element passed through a projection has another type
+    void functions_called_with_other_types_are_not_estimated()
+    {
+        auto const generic = [](auto& x) { x = 2.0 * x + 1.0; };
+        HPX_TEST_EQ(
+            (pd::task_size_of_call<par, pd::unknown_task_size_argument>(generic)
+                    .time.count()),
+            0);
+#if defined(HPX_HAVE_DATAPAR)
+        HPX_TEST_EQ(
+            (pd::task_size_of_call<hpx::execution::par_simd_policy, double&>(
+                generic)
+                    .time.count()),
+            0);
+#endif
+    }
+
+    // HPX's wrappers have the estimate of the function inside
+    void wrappers_are_estimated()
+    {
+        auto const generic = [](auto& x) { x = 2.0 * x + 1.0; };
+        HPX_TEST_LT(0,
+            (pd::task_size_of_call<par, double&>(
+                hpx::annotated_function(generic, "generic"))
+                    .time.count()));
+        HPX_TEST_LT(0,
+            (pd::task_size_of_call<par, double&>(
+                hpx::bind_back(
+                    [](auto& x, double const y) { x = 2.0 * x + y; }, 1.0))
+                    .time.count()));
     }
 
     void what_the_compiler_cant_see_stays_unknown()
@@ -121,122 +141,17 @@ namespace {
         HPX_TEST_EQ(plus.time.count(), 0);
     }
 
-#if defined(HPX_TEST_STACK_SIZES)
-    using hpx::threads::thread_stacksize;
-
-    // the stack size hpx::post gives the thread of f, called with arguments
-    // of the types Args
-    template <typename... Args, typename F>
-    thread_stacksize stack_size_of(F const& f)
-    {
-        return hpx::threads::detail::set_stack_size<Args...>(
-            thread_stacksize::default_, f);
-    }
-
-    struct yields_when_destroyed
-    {
-        yields_when_destroyed() = default;
-        yields_when_destroyed(yields_when_destroyed const&) {}
-        ~yields_when_destroyed()
-        {
-            hpx::this_thread::yield();
-        }
-    };
-
-    struct yields_as_rvalue
-    {
-        void operator()() & {}
-        void operator()() &&
-        {
-            hpx::this_thread::yield();
-        }
-    };
-
-    void stack_sizes()
-    {
-        // proven never to suspend: no stack instead of the default one
-        HPX_TEST(
-            stack_size_of([] { return 6 * 7; }) == thread_stacksize::nostack);
-
-        // a call the compiler can't see may suspend
-        double x = 1.0;
-        HPX_TEST(stack_size_of([&x] { opaque_update(x); }) ==
-            thread_stacksize::default_);
-
-        // a stack size of the user wins
-        HPX_TEST(stack_size_of(hpx::threads::large_stack(
-                     [] { return 6 * 7; })) == thread_stacksize::large);
-
-        // with arguments, a generic function included
-        HPX_TEST(stack_size_of<double>([](double d) { return 2.0 * d; }) ==
-            thread_stacksize::nostack);
-        HPX_TEST(stack_size_of<double&>([](auto& d) { d = 2.0 * d; }) ==
-            thread_stacksize::nostack);
-        HPX_TEST(stack_size_of([](double d) { return 2.0 * d; }) ==
-            thread_stacksize::default_);
-    }
-
-    // functions that suspend through HPX keep the default stack
-    void suspending_functions_keep_their_stack()
-    {
-        HPX_TEST(stack_size_of([] { hpx::this_thread::yield(); }) ==
-            thread_stacksize::default_);
-
-        hpx::mutex m;
-        HPX_TEST(stack_size_of([&m] { std::lock_guard<hpx::mutex> lock(m); }) ==
-            thread_stacksize::default_);
-
-        hpx::shared_future<int> const ready = hpx::make_ready_future(42);
-        HPX_TEST(stack_size_of([ready] { return ready.get(); }) ==
-            thread_stacksize::default_);
-
-        hpx::latch done(1);
-        HPX_TEST(stack_size_of([&done] { done.arrive_and_wait(); }) ==
-            thread_stacksize::default_);
-
-        // the thread also destroys the function and its arguments, and calls
-        // the function as an rvalue
-        yields_when_destroyed const y;
-        HPX_TEST(
-            stack_size_of([y] { (void) y; }) == thread_stacksize::default_);
-        HPX_TEST(stack_size_of<yields_when_destroyed>(
-                     [](yields_when_destroyed const&) {}) ==
-            thread_stacksize::default_);
-        HPX_TEST(
-            stack_size_of(yields_as_rvalue()) == thread_stacksize::default_);
-
-        // an argument given by reference is destroyed by its owner
-        HPX_TEST(stack_size_of<yields_when_destroyed&>(
-                     [](yields_when_destroyed const&) {}) ==
-            thread_stacksize::nostack);
-    }
-
-    // hpx::post runs functions with and without a stack
-    void posted_functions_run()
-    {
-        std::atomic<int> count(0);
-        hpx::post([&count] { ++count; });
-        hpx::post([&count](int i) { count += i; }, 1);
-        hpx::post([&count](yields_when_destroyed const&) { ++count; },
-            yields_when_destroyed());
-        hpx::post([&count, y = yields_when_destroyed()] {
-            (void) y;
-            ++count;
-        });
-        while (count.load() != 4)
-        {
-            hpx::this_thread::yield();
-        }
-        HPX_TEST_EQ(count.load(), 4);
-    }
-#endif
-
     void inferred_task_still_works()
     {
         auto const scale =
             hpx::compiler::inferred_task([](double& x) { x = 2.0 * x + 1.0; });
         HPX_TEST_LT(0,
             hpx::traits::get_task_time<decltype(scale)>::call(scale).count());
+
+        auto const generic =
+            hpx::compiler::inferred_task([](auto& x) { x = 2.0 * x + 1.0; });
+        HPX_TEST_LT(
+            0, (pd::task_size_of_call<par, double&>(generic).time.count()));
     }
 
     void algorithms_run_the_function()
@@ -262,13 +177,10 @@ namespace {
     int hpx_main()
     {
         functions_are_estimated();
+        functions_called_with_other_types_are_not_estimated();
+        wrappers_are_estimated();
         what_the_compiler_cant_see_stays_unknown();
         sizes_and_times_of_the_user_win();
-#if defined(HPX_TEST_STACK_SIZES)
-        stack_sizes();
-        suspending_functions_keep_their_stack();
-        posted_functions_run();
-#endif
         inferred_task_still_works();
         algorithms_run_the_function();
         return hpx::local::finalize();

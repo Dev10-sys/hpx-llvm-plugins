@@ -21,7 +21,7 @@ on:
         default: https://github.com/Dev10-sys/hpx.git
       hpx_branch:
         description: The branch of the HPX to test with
-        default: compiler-stack-sizes
+        default: compiler-task-sizes
 
 permissions:
   contents: read
@@ -34,7 +34,7 @@ concurrency:
 # that the plugin needs while it is under review
 env:
   HPX_REPOSITORY: ${{ inputs.hpx_repository || (github.event_name == 'schedule' && 'https://github.com/TheHPXProject/hpx.git') || 'https://github.com/Dev10-sys/hpx.git' }}
-  HPX_BRANCH: ${{ inputs.hpx_branch || (github.event_name == 'schedule' && 'master') || 'compiler-stack-sizes' }}
+  HPX_BRANCH: ${{ inputs.hpx_branch || (github.event_name == 'schedule' && 'master') || 'compiler-task-sizes' }}
 
 jobs:
   # The checks of HPX's check-formatting workflow, with the tools of the same
@@ -132,7 +132,7 @@ jobs:
 
       - name: Test
         run: |
-          grep HPX_LLVM_PLUGINS_HPX_ASKS_COMPILER: build/CMakeCache.txt
+          grep HPX_LLVM_PLUGINS_HPX_ASKS_WITH_ARGUMENTS: build/CMakeCache.txt
           ctest --test-dir build --verbose
 
       - name: Install, and use the installed package
@@ -180,8 +180,7 @@ jobs:
           export UBSAN_OPTIONS=print_stacktrace=1
           ctest --test-dir build --verbose
 
-  # HPX's own tests of the task sizes: with Clang, which asks the compiler for
-  # run times (HPX_COMPILER_ANNOTATIONS), and with GCC, which doesn't. Not with
+  # HPX's own tests of the task sizes, with Clang and with GCC. Not with
   # warnings as errors: HPX master has a warning of Clang 23 in a release build
   # (main_thread_ok in fork_join_executor.hpp).
   hpx-tests:
@@ -221,12 +220,10 @@ jobs:
           tests="task_sizes_timed task_sizes_multi_call task_sizes_no_function
             task_sizes_predicates sized_function timed_function
             task_size_hint stack_sized_function with_annotations"
-          # the tests of the changes to HPX, if the HPX tested with has them
-          if [ -f src/libs/core/algorithms/tests/unit/task_sizes/task_sizes_compiler.cpp ]; then
-            tests="$tests task_sizes_compiler"
-          fi
-          if [ -f src/libs/core/threading_base/tests/unit/stack_size_compiler.cpp ]; then
-            tests="$tests stack_size_compiler"
+          # the test of the timing for the types of the arguments, if the HPX
+          # tested with has it
+          if [ -f src/libs/core/algorithms/tests/unit/task_sizes/task_sizes_arguments.cpp ]; then
+            tests="$tests task_sizes_arguments"
           fi
           cmake --build build --target $(printf '%s_test ' $tests)
           ctest --test-dir build --output-on-failure \
