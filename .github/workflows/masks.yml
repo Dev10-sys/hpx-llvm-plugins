@@ -1,0 +1,130 @@
+# Copyright (c) 2026 Dev10-sys
+#
+# SPDX-License-Identifier: BSL-1.0
+# Distributed under the Boost Software License, Version 1.0. (See accompanying
+# file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+# Test branch only: the tests of the SIMD masks in HPX's branch simd-mask-size
+# on ARM and on x86-64, and all types of masks on a CPU with AVX-512.
+
+name: SIMD masks
+
+on:
+  push:
+    branches: [hpx-mask-check]
+
+permissions:
+  contents: read
+
+env:
+  CONFIGURE: >-
+    -GNinja -DCMAKE_BUILD_TYPE=Release -DHPX_WITH_MALLOC=system
+    -DHPX_WITH_FETCH_ASIO=ON -DHPX_WITH_NETWORKING=OFF
+    -DHPX_WITH_DISTRIBUTED_RUNTIME=OFF -DHPX_WITH_EXAMPLES=OFF
+    -DHPX_WITH_TESTS=ON -DHPX_WITH_TESTS_MAX_THREADS_PER_LOCALITY=4
+    -DHPX_WITH_DATAPAR_BACKEND=STD_EXPERIMENTAL_SIMD
+
+jobs:
+  tests:
+    name: ${{ matrix.compiler }}, ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04-arm, ubuntu-24.04]
+        compiler: [clang-23, gcc-14]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          repository: Dev10-sys/hpx
+          ref: simd-mask-size
+          path: hpx
+          fetch-depth: 300
+      - name: Install the compiler and HPX's dependencies
+        run: |
+          case "${{ matrix.compiler }}" in
+          clang-23)
+            wget -q https://apt.llvm.org/llvm.sh
+            sudo bash llvm.sh 23
+            echo "CC=clang-23" >> "$GITHUB_ENV"
+            echo "CXX=clang++-23" >> "$GITHUB_ENV" ;;
+          gcc-14)
+            sudo apt-get update -q
+            sudo apt-get install -y -q g++-14
+            echo "CC=gcc-14" >> "$GITHUB_ENV"
+            echo "CXX=g++-14" >> "$GITHUB_ENV" ;;
+          esac
+          sudo apt-get install -y -q libhwloc-dev libboost-dev \
+            libboost-context-dev ninja-build
+      - name: Configure
+        run: |
+          lscpu | grep -E 'Model name|Architecture'
+          $CXX --version
+          cmake -S hpx -B build $CONFIGURE
+      - name: All types of masks
+        run: |
+          bash masks.sh build -O2
+          bash masks.sh build -O0
+          bash masks.sh build -O2 -march=native
+          bash masks.sh build -O1 -fsanitize=undefined \
+            -fno-sanitize-recover=all
+      - name: Build and run the tests
+        run: |
+          tests="remove_datapar remove_if_datapar remove_if_datapar_int
+            remove_if_datapar_float partition_copy_datapar
+            vector_pack_traits_datapar algorithms_backend_datapar"
+          cmake --build build -j 3 --target $(printf '%s_test ' $tests)
+          ctest --test-dir build --output-on-failure \
+            -R "\.($(echo $tests | tr ' ' '|'))$"
+
+  # Only some of the runners have a CPU with AVX-512, so several of them look
+  avx512:
+    name: AVX-512, ${{ matrix.compiler }}, runner ${{ matrix.runner }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        compiler: [clang-23, gcc-14]
+        runner: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v7
+      - name: Look for AVX-512
+        id: cpu
+        run: |
+          lscpu | grep 'Model name'
+          if grep -q avx512bw /proc/cpuinfo; then
+            echo "found=yes" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::no AVX-512 on this runner, nothing tested"
+          fi
+      - uses: actions/checkout@v7
+        if: steps.cpu.outputs.found
+        with:
+          repository: Dev10-sys/hpx
+          ref: simd-mask-size
+          path: hpx
+          fetch-depth: 300
+      - name: Install the compiler and HPX's dependencies
+        if: steps.cpu.outputs.found
+        run: |
+          if [ "${{ matrix.compiler }}" = clang-23 ]; then
+            wget -q https://apt.llvm.org/llvm.sh
+            sudo bash llvm.sh 23
+            echo "CC=clang-23" >> "$GITHUB_ENV"
+            echo "CXX=clang++-23" >> "$GITHUB_ENV"
+          else
+            sudo apt-get update -q
+            sudo apt-get install -y -q g++-14
+            echo "CC=gcc-14" >> "$GITHUB_ENV"
+            echo "CXX=g++-14" >> "$GITHUB_ENV"
+          fi
+          sudo apt-get install -y -q libhwloc-dev libboost-dev ninja-build
+      - name: All types of masks with AVX-512
+        if: steps.cpu.outputs.found
+        run: |
+          cmake -S hpx -B build $CONFIGURE
+          bash masks.sh build -O2 -march=x86-64-v4
+          bash masks.sh build -O0 -march=x86-64-v4
