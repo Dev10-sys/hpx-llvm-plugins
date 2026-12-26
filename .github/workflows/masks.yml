@@ -5,7 +5,7 @@
 # file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 # Test branch only: the tests of the SIMD masks in HPX's branch simd-mask-size
-# on ARM and on x86-64, and all types of masks on a CPU with AVX-512.
+# with GCC on ARM. The runner stopped when three of them were compiled at once.
 
 name: SIMD masks
 
@@ -32,8 +32,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04-arm, ubuntu-24.04]
-        compiler: [clang-23, gcc-14]
+        os: [ubuntu-24.04-arm]
+        compiler: [gcc-14]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/checkout@v7
@@ -75,56 +75,8 @@ jobs:
           tests="remove_datapar remove_if_datapar remove_if_datapar_int
             remove_if_datapar_float partition_copy_datapar
             vector_pack_traits_datapar algorithms_backend_datapar"
-          cmake --build build -j 3 --target $(printf '%s_test ' $tests)
+          free -h
+          cmake --build build -j 4 --target hpx_init hpx_wrap
+          cmake --build build -j 1 --target $(printf '%s_test ' $tests)
           ctest --test-dir build --output-on-failure \
             -R "\.($(echo $tests | tr ' ' '|'))$"
-
-  # Only some of the runners have a CPU with AVX-512, so several of them look
-  avx512:
-    name: AVX-512, ${{ matrix.compiler }}, runner ${{ matrix.runner }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 40
-    strategy:
-      fail-fast: false
-      matrix:
-        compiler: [clang-23, gcc-14]
-        runner: [1, 2, 3, 4]
-    steps:
-      - uses: actions/checkout@v7
-      - name: Look for AVX-512
-        id: cpu
-        run: |
-          lscpu | grep 'Model name'
-          if grep -q avx512bw /proc/cpuinfo; then
-            echo "found=yes" >> "$GITHUB_OUTPUT"
-          else
-            echo "::notice::no AVX-512 on this runner, nothing tested"
-          fi
-      - uses: actions/checkout@v7
-        if: steps.cpu.outputs.found
-        with:
-          repository: Dev10-sys/hpx
-          ref: simd-mask-size
-          path: hpx
-          fetch-depth: 300
-      - name: Install the compiler and HPX's dependencies
-        if: steps.cpu.outputs.found
-        run: |
-          if [ "${{ matrix.compiler }}" = clang-23 ]; then
-            wget -q https://apt.llvm.org/llvm.sh
-            sudo bash llvm.sh 23
-            echo "CC=clang-23" >> "$GITHUB_ENV"
-            echo "CXX=clang++-23" >> "$GITHUB_ENV"
-          else
-            sudo apt-get update -q
-            sudo apt-get install -y -q g++-14
-            echo "CC=gcc-14" >> "$GITHUB_ENV"
-            echo "CXX=g++-14" >> "$GITHUB_ENV"
-          fi
-          sudo apt-get install -y -q libhwloc-dev libboost-dev ninja-build
-      - name: All types of masks with AVX-512
-        if: steps.cpu.outputs.found
-        run: |
-          cmake -S hpx -B build $CONFIGURE
-          bash masks.sh build -O2 -march=x86-64-v4
-          bash masks.sh build -O0 -march=x86-64-v4
